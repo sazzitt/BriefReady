@@ -1,9 +1,17 @@
 """Service layer for client request analysis."""
 
+import logging
+
+from app.core.config import settings
 from app.core.exceptions import ServiceUnavailableError
 from app.schemas.analysis import AnalysisResponse
 from app.schemas.requirement import ClientRequest
 from app.services.ai_analyzer import BaseAIAnalyzer
+from app.services.groq_analyzer import GroqAIAnalyzer
+
+logger = logging.getLogger(__name__)
+
+_analyzer_registry: dict[tuple[str, str, float], GroqAIAnalyzer] = {}
 
 
 class AnalysisService:
@@ -21,6 +29,61 @@ class AnalysisService:
         return await self._analyzer.analyze_request(request)
 
 
+def _get_cached_groq_analyzer(
+    api_key: str,
+    model: str,
+    timeout_seconds: float,
+) -> GroqAIAnalyzer:
+    """Create and reuse an open GroqAIAnalyzer client for the active configuration."""
+    cache_key = (api_key, model, timeout_seconds)
+    cached = _analyzer_registry.get(cache_key)
+    if cached is not None and not cached.is_closed:
+        return cached
+
+    analyzer = GroqAIAnalyzer(
+        api_key=api_key,
+        model=model,
+        timeout_seconds=timeout_seconds,
+    )
+    _analyzer_registry[cache_key] = analyzer
+    return analyzer
+
+
+def clear_cached_analyzers() -> None:
+    """Clear the analyzer registry without awaiting close (for synchronous test resets)."""
+    _analyzer_registry.clear()
+
+
+async def close_analysis_resources() -> None:
+    """Close all cached AI analyzer clients safely during application shutdown."""
+    analyzers = list(_analyzer_registry.values())
+    _analyzer_registry.clear()
+    for analyzer in analyzers:
+        try:
+            await analyzer.close()
+        except Exception as exc:
+            logger.warning(
+                "Failed to close cached AI analyzer cleanly: error_type=%s",
+                type(exc).__name__,
+            )
+
+
+def get_configured_groq_analyzer() -> GroqAIAnalyzer | None:
+    """Return the shared cached GroqAIAnalyzer if GROQ_API_KEY is configured, else None."""
+    if settings.groq_api_key is None:
+        return None
+
+    api_key_value = settings.groq_api_key.get_secret_value().strip()
+    if not api_key_value:
+        return None
+
+    return _get_cached_groq_analyzer(
+        api_key=api_key_value,
+        model=settings.groq_model,
+        timeout_seconds=settings.groq_timeout_seconds,
+    )
+
+
 def get_analysis_service() -> AnalysisService:
     """FastAPI dependency provider for AnalysisService."""
-    return AnalysisService(analyzer=None)
+    return AnalysisService(analyzer=get_configured_groq_analyzer())

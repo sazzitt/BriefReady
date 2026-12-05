@@ -3,7 +3,7 @@
 import json
 from typing import Annotated
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 DEFAULT_DEV_CORS_ORIGINS: list[str] = [
@@ -40,11 +40,49 @@ class Settings(BaseSettings):
         description="Whether cookies/authorization credentials are allowed in CORS requests.",
     )
 
+    # Groq AI provider configuration
+    groq_api_key: SecretStr | None = Field(
+        default=None,
+        description="Groq API key secret. Leave unset to keep AI analysis disabled (returns HTTP 503).",
+    )
+    groq_model: str = Field(
+        default="openai/gpt-oss-120b",
+        min_length=1,
+        description="Groq chat completion model identifier.",
+    )
+    groq_timeout_seconds: float = Field(
+        default=30.0,
+        gt=0.0,
+        le=300.0,
+        description="Timeout in seconds for Groq API requests.",
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @field_validator("groq_api_key", mode="before")
+    @classmethod
+    def normalize_blank_groq_api_key(cls, value: object) -> object:
+        """Treat empty or whitespace-only GROQ_API_KEY values as None."""
+        if value is None:
+            return None
+        if isinstance(value, SecretStr):
+            return value if value.get_secret_value().strip() else None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped if stripped else None
+        return value
+
+    @field_validator("groq_model", mode="before")
+    @classmethod
+    def strip_groq_model(cls, value: object) -> object:
+        """Trim whitespace from GROQ_MODEL."""
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
     @field_validator("cors_allowed_origins", mode="before")
     @classmethod

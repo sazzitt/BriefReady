@@ -1,0 +1,1138 @@
+"""Groq AI provider adapter implementing BriefReady analyzer and generator protocols."""
+
+import inspect
+import json
+import logging
+import re
+from typing import Any
+
+import groq
+from groq import AsyncGroq
+from pydantic import ValidationError
+
+from app.core.exceptions import (
+    AIProviderError,
+    AIProviderTimeoutError,
+    RateLimitExceededError,
+    ServiceUnavailableError,
+)
+from app.schemas.analysis import AnalysisResponse
+from app.schemas.generation import (
+    ClarificationsResponse,
+    DeliverablesRequest,
+    DeliverablesResponse,
+    ProjectBriefRequest,
+)
+from app.schemas.output_models import ClarificationQuestion, DeliverableItem, ProjectBrief
+from app.schemas.requirement import ClientRequest, RequirementStatus
+
+logger = logging.getLogger(__name__)
+
+# Models on Groq supporting response_format={"type": "json_schema", "strict": True}
+_STRICT_JSON_SCHEMA_MODEL_PREFIXES: tuple[str, ...] = (
+    "openai/gpt-oss-",
+    "moonshotai/kimi-k2-",
+    "meta-llama/llama-4-",
+)
+
+# Deterministic clarification_needed mapping per requirement status
+_STATUS_CLARIFICATION_MAP: dict[RequirementStatus, bool] = {
+    RequirementStatus.CONFIRMED: False,
+    RequirementStatus.UNCLEAR: True,
+    RequirementStatus.MISSING: True,
+}
+
+# Strict-mode compatible JSON schema aligned with AnalysisResponse
+ANALYSIS_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "original_request": {"type": "string"},
+        "requirements": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "description": {"type": "string"},
+                    "status": {
+                        "type": "string",
+                        "enum": ["CONFIRMED", "UNCLEAR", "MISSING"],
+                    },
+                    "source_text": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {"type": "null"},
+                        ]
+                    },
+                    "clarification_needed": {"type": "boolean"},
+                },
+                "required": [
+                    "id",
+                    "title",
+                    "description",
+                    "status",
+                    "source_text",
+                    "clarification_needed",
+                ],
+            },
+        },
+        "total_requirements": {"type": "integer"},
+        "confirmed_count": {"type": "integer"},
+        "unclear_count": {"type": "integer"},
+        "missing_count": {"type": "integer"},
+    },
+    "required": [
+        "original_request",
+        "requirements",
+        "total_requirements",
+        "confirmed_count",
+        "unclear_count",
+        "missing_count",
+    ],
+}
+
+# Strict-mode compatible JSON schema aligned with ClarificationsResponse
+CLARIFICATIONS_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "questions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "id": {"type": "string"},
+                    "question": {"type": "string"},
+                    "priority": {
+                        "type": "string",
+                        "enum": ["HIGH", "MEDIUM", "LOW"],
+                    },
+                    "reason": {"type": "string"},
+                    "related_requirement_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                    "answered": {"type": "boolean"},
+                    "answer": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {"type": "null"},
+                        ]
+                    },
+                },
+                "required": [
+                    "id",
+                    "question",
+                    "priority",
+                    "reason",
+                    "related_requirement_ids",
+                    "answered",
+                    "answer",
+                ],
+            },
+        },
+        "total_questions": {"type": "integer"},
+        "high_priority_count": {"type": "integer"},
+        "medium_priority_count": {"type": "integer"},
+        "low_priority_count": {"type": "integer"},
+    },
+    "required": [
+        "questions",
+        "total_questions",
+        "high_priority_count",
+        "medium_priority_count",
+        "low_priority_count",
+    ],
+}
+
+BRIEFREADY_SYSTEM_PROMPT = """You are the BriefReady Requirements Analyst.
+Your task is to extract and classify project requirements from an unstructured client request into a single JSON object.
+
+CLASSIFICATION RULES (strictly enforce):
+1. CONFIRMED: The client explicitly provided the requirement or information with sufficient clarity and concrete intent.
+   - Set clarification_needed to false (unless a minor implementation detail remains ambiguous).
+   - Set source_text to the exact supporting excerpt from the client's original_text.
+2. UNCLEAR: The client explicitly mentioned the topic, requirement, or decision, but it remains incomplete, vague, approximate, undecided, tentative, or insufficiently specific.
+   - Examples of UNCLEAR:
+     * "I have not decided the deadline yet." (deadline is mentioned, but undecided)
+     * "I want a modern-looking website." (subjective styling, no concrete criteria)
+     * "My budget is around ₹25,000." (approximate budget requiring exact confirmation if fixed pricing is needed)
+     * "I may need payment integration." (tentative or optional requirement)
+     * "I want good performance." (no measurable latency or load target)
+   - Set clarification_needed to true.
+   - Set source_text to the exact supporting excerpt from the client's original_text.
+3. MISSING: Important information required for a complete, actionable project brief that the client did NOT mention anywhere in the request (for example: deadline, budget, payment integration, authentication, or hosting when omitted completely).
+   - Set source_text to null.
+   - Set clarification_needed to true.
+
+CRITICAL DISTINCTION BETWEEN UNCLEAR AND MISSING:
+- Explicitly mentioned by the client, even if undecided, approximate, or lacking an exact value = UNCLEAR (with source_text quoting the client's mention).
+- Not mentioned anywhere in the client's text = MISSING (with source_text set to null).
+- Never classify a topic as MISSING merely because its exact value is unavailable or undecided when the client explicitly referred to it.
+
+GROUNDING AND INTEGRITY RULES:
+- Never invent client requirements or features the client did not ask for.
+- Never convert an assumption or best guess into a CONFIRMED requirement.
+- Preserve the client's original wording and meaning.
+- Include source_text ONLY when an actual supporting passage exists verbatim in the client's original_text; use null for all MISSING requirements.
+- Missing information must NOT be presented as something the client explicitly requested.
+- Keep requirement id values sequential (e.g., "REQ-001", "REQ-002") and keep title and description clear and concise.
+- The original_request field in your JSON response MUST match the submitted client request verbatim.
+- Ensure total_requirements equals len(requirements), and confirmed_count, unclear_count, and missing_count match the exact counts of requirements in each status.
+- Respond ONLY with valid JSON matching the required schema."""
+
+CLARIFICATIONS_SYSTEM_PROMPT = """You are the BriefReady Clarification Specialist.
+Your task is to generate clear, prioritised client clarification questions from an analyzed list of project requirements.
+
+STRICT RULES:
+1. Generate questions ONLY for requirements with status UNCLEAR or MISSING.
+2. NEVER ask clarification questions about requirements with status CONFIRMED.
+3. Every question MUST include one or more valid related_requirement_ids matching the exact IDs of the UNCLEAR or MISSING requirements provided.
+4. Assign a meaningful priority to each question:
+   - HIGH: Essential to unblock project scope, timeline, budget, security, or core architecture.
+   - MEDIUM: Important for refining features, UX, integrations, or operational expectations.
+   - LOW: Helpful polish or secondary detail that does not block initial scoping.
+5. Write polite, concise, non-technical client-facing questions and explain why each answer matters in reason.
+6. Set sequential id values (e.g., "CLR-001", "CLR-002"), set answered to false, and set answer to null.
+7. Ensure total_questions equals len(questions), and high_priority_count, medium_priority_count, and low_priority_count match the exact counts of questions in each priority.
+8. Respond ONLY with valid JSON matching the required schema."""
+
+# Strict-mode compatible JSON schema aligned with ProjectBrief
+PROJECT_BRIEF_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "title": {"type": "string"},
+        "summary": {"type": "string"},
+        "objectives": {"type": "array", "items": {"type": "string"}},
+        "scope_in": {"type": "array", "items": {"type": "string"}},
+        "scope_out": {"type": "array", "items": {"type": "string"}},
+        "target_users": {"type": "array", "items": {"type": "string"}},
+        "constraints": {"type": "array", "items": {"type": "string"}},
+        "assumptions": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": [
+        "title",
+        "summary",
+        "objectives",
+        "scope_in",
+        "scope_out",
+        "target_users",
+        "constraints",
+        "assumptions",
+    ],
+}
+
+PROJECT_BRIEF_SYSTEM_PROMPT = """You are the BriefReady Project Brief Architect.
+Your task is to synthesize a structured, editable ProjectBrief JSON object strictly grounded in the analyzed requirements and any answered client clarifications.
+
+CRITICAL GROUNDING RULES (strictly enforce):
+1. scope_in may ONLY include items backed by CONFIRMED requirements or requirements explicitly resolved by a meaningful, answered client clarification.
+2. NEVER promote UNCLEAR requirements into confirmed scope_in unless an answered client clarification explicitly resolved them.
+3. NEVER present MISSING requirements as client-approved features in scope_in.
+4. Represent unresolved UNCLEAR or MISSING requirements in assumptions, clearly framed as pending client confirmation (e.g., "Pending confirmation: ...").
+5. Only answered clarifications with concrete answers may resolve uncertainties; ignore unanswered or empty clarifications.
+6. NEVER fabricate client decisions, budget approvals, deadlines, integrations, or commitments not present in the confirmed requirements or answered clarifications.
+7. Include known confirmed constraints (such as confirmed budget, timeline, or platform rules) in constraints; keep unconfirmed/approximate constraints in assumptions as pending confirmation.
+8. Never present AI-generated assumptions as client-confirmed facts.
+9. Keep title, summary, and all list items concise, accurate, and non-empty.
+10. Respond ONLY with valid JSON matching the required schema."""
+
+# Strict-mode compatible JSON schema aligned with DeliverablesResponse
+DELIVERABLES_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "deliverables": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "description": {"type": "string"},
+                    "category": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {"type": "null"},
+                        ]
+                    },
+                    "completed": {"type": "boolean"},
+                    "related_requirement_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                },
+                "required": [
+                    "id",
+                    "title",
+                    "description",
+                    "category",
+                    "completed",
+                    "related_requirement_ids",
+                ],
+            },
+        },
+        "total_deliverables": {"type": "integer"},
+    },
+    "required": [
+        "deliverables",
+        "total_deliverables",
+    ],
+}
+
+DELIVERABLES_SYSTEM_PROMPT = """You are the BriefReady Delivery Planner.
+Your task is to generate a concise, actionable, non-duplicate deliverables checklist grounded strictly in the approved project requirements and optional ProjectBrief.
+
+STRICT RULES:
+1. Generate deliverables ONLY for CONFIRMED requirements (and scope explicitly confirmed in ProjectBrief.scope_in when provided).
+2. NEVER treat UNCLEAR or MISSING requirements as client-approved deliverables or commitments.
+3. NEVER generate deliverables for anything listed in ProjectBrief.scope_out.
+4. Every deliverable MUST map to one or more valid requirement IDs from the supplied AnalysisResponse via related_requirement_ids. NEVER invent requirement IDs.
+5. Keep deliverables clear, concrete, and non-duplicate (avoid overlapping or meaningless items).
+6. Assign sequential id values (e.g., "DEL-001", "DEL-002"), an optional clean category (e.g., "Frontend", "Backend", "Design", "Testing", or null), and set completed to false.
+7. Ensure total_deliverables equals len(deliverables).
+8. Respond ONLY with valid JSON matching the required schema."""
+
+
+def _normalize_whitespace_lower(text: str) -> str:
+    """Collapse internal whitespace and lowercase for resilient substring evidence checks."""
+    return " ".join(text.split()).lower()
+
+
+class GroqAIAnalyzer:
+    """Async Groq adapter translating requests into validated BriefReady outputs."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "openai/gpt-oss-120b",
+        timeout_seconds: float = 30.0,
+        client: AsyncGroq | None = None,
+    ) -> None:
+        cleaned_key = api_key.strip()
+        if not cleaned_key:
+            raise ServiceUnavailableError(
+                message="AI analysis engine is not configured. Missing Groq API key.",
+            )
+        self._model = model
+        self._timeout_seconds = timeout_seconds
+        self._client = client or AsyncGroq(
+            api_key=cleaned_key,
+            timeout=timeout_seconds,
+        )
+        self._closed = False
+
+    @property
+    def is_closed(self) -> bool:
+        """Return whether this analyzer's underlying HTTP client has been closed."""
+        return self._closed
+
+    async def close(self) -> None:
+        """Close the underlying AsyncGroq HTTP client idempotently."""
+        if self._closed:
+            return
+        self._closed = True
+        close_fn = getattr(self._client, "close", None)
+        if close_fn is None:
+            return
+        result = close_fn()
+        if inspect.isawaitable(result):
+            await result
+
+    def _build_response_format(
+        self,
+        *,
+        schema_name: str,
+        json_schema: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Select strict json_schema when supported, otherwise json_object mode."""
+        if self._model.startswith(_STRICT_JSON_SCHEMA_MODEL_PREFIXES):
+            return {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": schema_name,
+                    "strict": True,
+                    "schema": json_schema,
+                },
+            }
+        return {"type": "json_object"}
+
+    async def _execute_json_completion(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        schema_name: str,
+        json_schema: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Call Groq chat completions and return parsed JSON object with safe error mapping."""
+        if self._closed:
+            raise ServiceUnavailableError(
+                message="AI analysis client is closed and unavailable.",
+            )
+
+        try:
+            completion = await self._client.chat.completions.create(
+                model=self._model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.1,
+                response_format=self._build_response_format(
+                    schema_name=schema_name,
+                    json_schema=json_schema,
+                ),
+            )
+        except (groq.AuthenticationError, groq.PermissionDeniedError) as exc:
+            logger.error(
+                "Groq authentication/permission failure: model=%s status=%s",
+                self._model,
+                getattr(exc, "status_code", "unknown"),
+            )
+            raise ServiceUnavailableError(
+                message="AI provider authentication or configuration error. Please contact the service administrator.",
+            ) from exc
+        except groq.RateLimitError as exc:
+            logger.warning(
+                "Groq rate limit exceeded: model=%s status=%s",
+                self._model,
+                getattr(exc, "status_code", 429),
+            )
+            raise RateLimitExceededError() from exc
+        except groq.APITimeoutError as exc:
+            logger.warning(
+                "Groq request timed out after %ss: model=%s",
+                self._timeout_seconds,
+                self._model,
+            )
+            raise AIProviderTimeoutError() from exc
+        except (groq.APIConnectionError, groq.InternalServerError) as exc:
+            logger.warning(
+                "Groq provider unavailable: model=%s error_type=%s",
+                self._model,
+                type(exc).__name__,
+            )
+            raise ServiceUnavailableError(
+                message="AI analysis provider is temporarily unavailable. Please try again shortly.",
+            ) from exc
+        except groq.GroqError as exc:
+            logger.error(
+                "Groq provider error: model=%s error_type=%s status=%s",
+                self._model,
+                type(exc).__name__,
+                getattr(exc, "status_code", "unknown"),
+            )
+            raise AIProviderError() from exc
+        except Exception as exc:
+            logger.error(
+                "Unexpected error calling Groq provider: model=%s error_type=%s",
+                self._model,
+                type(exc).__name__,
+            )
+            raise AIProviderError(
+                message="Unexpected error while communicating with AI analysis provider.",
+            ) from exc
+
+        choices = getattr(completion, "choices", None)
+        if not choices:
+            logger.error("Groq completion returned no choices: model=%s", self._model)
+            raise AIProviderError(
+                message="AI analysis provider returned an empty response.",
+            )
+
+        raw_content = getattr(choices[0].message, "content", None)
+        if not isinstance(raw_content, str) or not raw_content.strip():
+            logger.error("Groq completion message content was empty: model=%s", self._model)
+            raise AIProviderError(
+                message="AI analysis provider returned an empty response.",
+            )
+
+        try:
+            parsed_payload = json.loads(raw_content)
+        except json.JSONDecodeError as exc:
+            logger.error(
+                "Groq returned invalid JSON: model=%s error=%s",
+                self._model,
+                exc.msg,
+            )
+            raise AIProviderError(
+                message="AI analysis provider returned invalid JSON output.",
+            ) from exc
+
+        if not isinstance(parsed_payload, dict):
+            logger.error(
+                "Groq returned non-object JSON payload: model=%s type=%s",
+                self._model,
+                type(parsed_payload).__name__,
+            )
+            raise AIProviderError(
+                message="AI analysis provider returned an invalid JSON structure.",
+            )
+
+        return parsed_payload
+
+    @staticmethod
+    def _build_user_prompt(request: ClientRequest) -> str:
+        """Format the client request and optional project context for the model."""
+        parts = [
+            "Analyze the following client request and return a JSON object.",
+            "",
+            f"CLIENT_REQUEST:\n{request.original_text}",
+        ]
+        if request.project_context:
+            parts.extend(["", f"PROJECT_CONTEXT:\n{request.project_context}"])
+        return "\n".join(parts)
+
+    @staticmethod
+    def _build_clarifications_prompt(analysis: AnalysisResponse) -> str:
+        """Format UNCLEAR and MISSING requirements for clarification question generation."""
+        clarifiable = [
+            {
+                "id": item.id,
+                "title": item.title,
+                "description": item.description,
+                "status": item.status.value,
+                "source_text": item.source_text,
+            }
+            for item in analysis.requirements
+            if item.status in {RequirementStatus.UNCLEAR, RequirementStatus.MISSING}
+        ]
+        confirmed_titles = [
+            f"{item.id}: {item.title}"
+            for item in analysis.requirements
+            if item.status == RequirementStatus.CONFIRMED
+        ]
+        parts = [
+            "Generate prioritised clarification questions ONLY for the UNCLEAR and MISSING requirements below.",
+            "",
+            f"ORIGINAL_CLIENT_REQUEST:\n{analysis.original_request}",
+            "",
+            f"REQUIREMENTS_NEEDING_CLARIFICATION:\n{json.dumps(clarifiable, ensure_ascii=False, indent=2)}",
+        ]
+        if confirmed_titles:
+            parts.extend(
+                [
+                    "",
+                    "CONFIRMED_REQUIREMENTS (context only - DO NOT ask questions about these):\n"
+                    + "\n".join(confirmed_titles),
+                ]
+            )
+        return "\n".join(parts)
+
+    def _validate_source_grounding(
+        self,
+        response: AnalysisResponse,
+        submitted_original_text: str,
+    ) -> None:
+        """Ensure MISSING items have null source_text and all evidence exists in submitted text."""
+        normalized_original = _normalize_whitespace_lower(submitted_original_text)
+        for item in response.requirements:
+            if item.status == RequirementStatus.MISSING and item.source_text is not None:
+                logger.warning(
+                    "Groq returned non-null source_text for MISSING requirement: model=%s req_id=%s",
+                    self._model,
+                    item.id,
+                )
+                raise AIProviderError(
+                    message="AI analysis provider returned invalid evidence for a missing requirement.",
+                )
+
+            if item.source_text is not None:
+                normalized_source = _normalize_whitespace_lower(item.source_text)
+                if normalized_source not in normalized_original:
+                    logger.warning(
+                        "Groq returned ungrounded source_text not found in client request: model=%s req_id=%s",
+                        self._model,
+                        item.id,
+                    )
+                    raise AIProviderError(
+                        message="AI analysis provider returned ungrounded source evidence.",
+                    )
+
+    def _normalize_clarification_flags(
+        self,
+        response: AnalysisResponse,
+        submitted_original_text: str,
+    ) -> AnalysisResponse:
+        """Deterministically align clarification_needed with requirement status without altering status."""
+        normalized_items = []
+        for item in response.requirements:
+            expected_clarification = _STATUS_CLARIFICATION_MAP[item.status]
+            if item.clarification_needed != expected_clarification:
+                logger.info(
+                    "Corrected inconsistent clarification_needed flag: model=%s req_id=%s status=%s",
+                    self._model,
+                    item.id,
+                    item.status.value,
+                )
+                normalized_items.append(
+                    item.model_copy(update={"clarification_needed": expected_clarification})
+                )
+            else:
+                normalized_items.append(item)
+
+        return response.model_copy(
+            update={
+                "original_request": submitted_original_text,
+                "requirements": normalized_items,
+            }
+        )
+
+    def _validate_clarification_references(
+        self,
+        response: ClarificationsResponse,
+        analysis: AnalysisResponse,
+    ) -> None:
+        """Reject questions without links, with unknown requirement IDs, or targeting CONFIRMED items."""
+        all_ids = {item.id for item in analysis.requirements}
+        clarifiable_ids = {
+            item.id
+            for item in analysis.requirements
+            if item.status in {RequirementStatus.UNCLEAR, RequirementStatus.MISSING}
+        }
+
+        for question in response.questions:
+            if not question.related_requirement_ids:
+                logger.warning(
+                    "Groq returned clarification without related_requirement_ids: model=%s question_id=%s",
+                    self._model,
+                    question.id,
+                )
+                raise AIProviderError(
+                    message="AI analysis provider returned a clarification question without requirement references.",
+                )
+
+            for req_id in question.related_requirement_ids:
+                if req_id not in all_ids:
+                    logger.warning(
+                        "Groq returned hallucinated related_requirement_id: model=%s question_id=%s req_id=%s",
+                        self._model,
+                        question.id,
+                        req_id,
+                    )
+                    raise AIProviderError(
+                        message="AI analysis provider referenced an unknown requirement ID.",
+                    )
+                if req_id not in clarifiable_ids:
+                    logger.warning(
+                        "Groq generated clarification targeting CONFIRMED requirement: model=%s question_id=%s req_id=%s",
+                        self._model,
+                        question.id,
+                        req_id,
+                    )
+                    raise AIProviderError(
+                        message="AI analysis provider generated a clarification question for a confirmed requirement.",
+                    )
+
+    def _normalize_clarification_questions(
+        self,
+        response: ClarificationsResponse,
+    ) -> ClarificationsResponse:
+        """Deterministically enforce answered=False and answer=None on generated questions."""
+        normalized_questions: list[ClarificationQuestion] = []
+        for question in response.questions:
+            if question.answered is not False or question.answer is not None:
+                logger.info(
+                    "Normalized clarification answered/answer fields: model=%s question_id=%s",
+                    self._model,
+                    question.id,
+                )
+                normalized_questions.append(
+                    question.model_copy(update={"answered": False, "answer": None})
+                )
+            else:
+                normalized_questions.append(question)
+
+        return response.model_copy(update={"questions": normalized_questions})
+
+    async def analyze_request(self, request: ClientRequest) -> AnalysisResponse:
+        """Call Groq chat completions and validate the response with Pydantic."""
+        parsed_payload = await self._execute_json_completion(
+            system_prompt=BRIEFREADY_SYSTEM_PROMPT,
+            user_prompt=self._build_user_prompt(request),
+            schema_name="briefready_analysis_response",
+            json_schema=ANALYSIS_RESPONSE_JSON_SCHEMA,
+        )
+
+        try:
+            validated = AnalysisResponse.model_validate(parsed_payload)
+        except ValidationError as exc:
+            logger.error(
+                "Groq response failed AnalysisResponse validation: model=%s error_count=%d",
+                self._model,
+                exc.error_count(),
+            )
+            raise AIProviderError(
+                message="AI analysis provider response failed schema validation.",
+            ) from exc
+
+        self._validate_source_grounding(validated, request.original_text)
+        return self._normalize_clarification_flags(validated, request.original_text)
+
+    async def generate_clarifications(
+        self,
+        analysis: AnalysisResponse,
+    ) -> ClarificationsResponse:
+        """Generate prioritised clarification questions for UNCLEAR and MISSING requirements."""
+        has_clarifiable = any(
+            item.status in {RequirementStatus.UNCLEAR, RequirementStatus.MISSING}
+            for item in analysis.requirements
+        )
+        if not has_clarifiable:
+            return ClarificationsResponse(
+                questions=[],
+                total_questions=0,
+                high_priority_count=0,
+                medium_priority_count=0,
+                low_priority_count=0,
+            )
+
+        parsed_payload = await self._execute_json_completion(
+            system_prompt=CLARIFICATIONS_SYSTEM_PROMPT,
+            user_prompt=self._build_clarifications_prompt(analysis),
+            schema_name="briefready_clarifications_response",
+            json_schema=CLARIFICATIONS_RESPONSE_JSON_SCHEMA,
+        )
+
+        try:
+            validated = ClarificationsResponse.model_validate(parsed_payload)
+        except ValidationError as exc:
+            logger.error(
+                "Groq response failed ClarificationsResponse validation: model=%s error_count=%d",
+                self._model,
+                exc.error_count(),
+            )
+            raise AIProviderError(
+                message="AI analysis provider response failed clarification schema validation.",
+            ) from exc
+
+        self._validate_clarification_references(validated, analysis)
+        return self._normalize_clarification_questions(validated)
+
+    @staticmethod
+    def _extract_effective_clarifications(
+        clarifications: list[ClarificationQuestion],
+    ) -> list[ClarificationQuestion]:
+        """Return only answered clarifications that contain a meaningful non-empty answer."""
+        return [
+            item
+            for item in clarifications
+            if item.answered is True and item.answer is not None and bool(item.answer.strip())
+        ]
+
+    @classmethod
+    def _build_brief_prompt(cls, request: ProjectBriefRequest) -> str:
+        """Format confirmed, resolved, and unresolved requirements for ProjectBrief generation."""
+        effective_clarifications = cls._extract_effective_clarifications(request.clarifications)
+        resolved_ids = {
+            req_id
+            for item in effective_clarifications
+            for req_id in item.related_requirement_ids
+        }
+
+        confirmed_items = [
+            {
+                "id": r.id,
+                "title": r.title,
+                "description": r.description,
+                "source_text": r.source_text,
+            }
+            for r in request.analysis.requirements
+            if r.status == RequirementStatus.CONFIRMED
+        ]
+        resolved_items = [
+            {
+                "id": r.id,
+                "title": r.title,
+                "description": r.description,
+                "prior_status": r.status.value,
+            }
+            for r in request.analysis.requirements
+            if r.status in {RequirementStatus.UNCLEAR, RequirementStatus.MISSING}
+            and r.id in resolved_ids
+        ]
+        unresolved_items = [
+            {
+                "id": r.id,
+                "title": r.title,
+                "description": r.description,
+                "status": r.status.value,
+            }
+            for r in request.analysis.requirements
+            if r.status in {RequirementStatus.UNCLEAR, RequirementStatus.MISSING}
+            and r.id not in resolved_ids
+        ]
+        answered_qas = [
+            {
+                "id": q.id,
+                "question": q.question,
+                "answer": q.answer,
+                "related_requirement_ids": q.related_requirement_ids,
+            }
+            for q in effective_clarifications
+        ]
+
+        parts = [
+            "Generate a structured ProjectBrief JSON object grounded strictly in the inputs below.",
+            "",
+            f"ORIGINAL_CLIENT_REQUEST:\n{request.analysis.original_request}",
+            "",
+            f"CONFIRMED_REQUIREMENTS (eligible for scope_in / constraints):\n{json.dumps(confirmed_items, ensure_ascii=False, indent=2)}",
+        ]
+        if resolved_items or answered_qas:
+            parts.extend(
+                [
+                    "",
+                    f"ANSWERED_CLIENT_CLARIFICATIONS:\n{json.dumps(answered_qas, ensure_ascii=False, indent=2)}",
+                    "",
+                    f"REQUIREMENTS_RESOLVED_BY_CLARIFICATIONS:\n{json.dumps(resolved_items, ensure_ascii=False, indent=2)}",
+                ]
+            )
+        if unresolved_items:
+            parts.extend(
+                [
+                    "",
+                    "UNRESOLVED_REQUIREMENTS (DO NOT place in scope_in; capture as pending confirmation in assumptions):\n"
+                    + json.dumps(unresolved_items, ensure_ascii=False, indent=2),
+                ]
+            )
+        if request.project_context:
+            parts.extend(["", f"PROJECT_CONTEXT:\n{request.project_context}"])
+
+        return "\n".join(parts)
+
+    def _validate_brief_grounding(
+        self,
+        brief: ProjectBrief,
+        request: ProjectBriefRequest,
+    ) -> None:
+        """Reject briefs that promote unresolved requirements into scope_in or contradict scope."""
+        effective_clarifications = self._extract_effective_clarifications(request.clarifications)
+        resolved_ids = {
+            req_id
+            for item in effective_clarifications
+            for req_id in item.related_requirement_ids
+        }
+        confirmed_items = [
+            item
+            for item in request.analysis.requirements
+            if item.status == RequirementStatus.CONFIRMED
+        ]
+
+        if not confirmed_items and not effective_clarifications and brief.scope_in:
+            logger.warning(
+                "Groq populated scope_in without confirmed requirements or answered clarifications: model=%s",
+                self._model,
+            )
+            raise AIProviderError(
+                message="AI provider included unconfirmed items in confirmed project scope.",
+            )
+
+        normalized_scope_in = [_normalize_whitespace_lower(s) for s in brief.scope_in]
+        normalized_scope_out = {_normalize_whitespace_lower(s) for s in brief.scope_out}
+        if any(item in normalized_scope_out for item in normalized_scope_in):
+            logger.warning(
+                "Groq returned contradictory items in both scope_in and scope_out: model=%s",
+                self._model,
+            )
+            raise AIProviderError(
+                message="AI provider returned contradictory scope_in and scope_out items.",
+            )
+
+        confirmed_titles = {_normalize_whitespace_lower(r.title) for r in confirmed_items}
+        for item in request.analysis.requirements:
+            if item.status not in {RequirementStatus.UNCLEAR, RequirementStatus.MISSING}:
+                continue
+            if item.id in resolved_ids:
+                continue
+
+            norm_title = _normalize_whitespace_lower(item.title)
+            if len(norm_title) < 4 or norm_title in confirmed_titles:
+                continue
+
+            pattern = re.compile(rf"(?<!\w){re.escape(norm_title)}(?!\w)")
+            if any(pattern.search(scope_entry) for scope_entry in normalized_scope_in):
+                logger.warning(
+                    "Groq promoted unresolved requirement into scope_in: model=%s req_id=%s status=%s",
+                    self._model,
+                    item.id,
+                    item.status.value,
+                )
+                raise AIProviderError(
+                    message="AI provider included an unresolved requirement in confirmed scope.",
+                )
+
+    async def generate_brief(
+        self,
+        request: ProjectBriefRequest,
+    ) -> ProjectBrief:
+        """Generate and validate a grounded ProjectBrief from analysis and clarifications."""
+        parsed_payload = await self._execute_json_completion(
+            system_prompt=PROJECT_BRIEF_SYSTEM_PROMPT,
+            user_prompt=self._build_brief_prompt(request),
+            schema_name="briefready_project_brief",
+            json_schema=PROJECT_BRIEF_JSON_SCHEMA,
+        )
+
+        try:
+            validated = ProjectBrief.model_validate(parsed_payload)
+        except ValidationError as exc:
+            logger.error(
+                "Groq response failed ProjectBrief validation: model=%s error_count=%d",
+                self._model,
+                exc.error_count(),
+            )
+            raise AIProviderError(
+                message="AI analysis provider response failed project brief schema validation.",
+            ) from exc
+
+        self._validate_brief_grounding(validated, request)
+        return validated
+
+    @staticmethod
+    def _matches_scope_items(term: str, scope_items: list[str]) -> bool:
+        """Check whether a normalized term matches any item in a scope list via word boundaries."""
+        norm_term = _normalize_whitespace_lower(term)
+        if len(norm_term) < 4:
+            return False
+        pattern = re.compile(rf"(?<!\w){re.escape(norm_term)}(?!\w)")
+        return any(
+            pattern.search(_normalize_whitespace_lower(entry))
+            for entry in scope_items
+        )
+
+    @staticmethod
+    def _build_deliverables_prompt(request: DeliverablesRequest) -> str:
+        """Format approved requirements, unresolved exclusions, and optional ProjectBrief."""
+        confirmed_items = [
+            {
+                "id": r.id,
+                "title": r.title,
+                "description": r.description,
+            }
+            for r in request.analysis.requirements
+            if r.status == RequirementStatus.CONFIRMED
+        ]
+        unconfirmed_items = [
+            {
+                "id": r.id,
+                "title": r.title,
+                "status": r.status.value,
+            }
+            for r in request.analysis.requirements
+            if r.status in {RequirementStatus.UNCLEAR, RequirementStatus.MISSING}
+        ]
+
+        parts = [
+            "Generate an actionable deliverables checklist mapped to valid requirement IDs.",
+            "",
+            f"ORIGINAL_CLIENT_REQUEST:\n{request.analysis.original_request}",
+            "",
+            f"CONFIRMED_REQUIREMENTS (generate deliverables for these):\n{json.dumps(confirmed_items, ensure_ascii=False, indent=2)}",
+        ]
+        if request.project_brief is not None:
+            parts.extend(
+                [
+                    "",
+                    "PROJECT_BRIEF_ALIGNMENT:\n"
+                    + json.dumps(
+                        {
+                            "title": request.project_brief.title,
+                            "scope_in": request.project_brief.scope_in,
+                            "scope_out": request.project_brief.scope_out,
+                            "constraints": request.project_brief.constraints,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                ]
+            )
+        if unconfirmed_items:
+            parts.extend(
+                [
+                    "",
+                    "UNCONFIRMED_REQUIREMENTS (DO NOT treat as client-approved deliverables unless explicitly resolved in ProjectBrief.scope_in):\n"
+                    + json.dumps(unconfirmed_items, ensure_ascii=False, indent=2),
+                ]
+            )
+        return "\n".join(parts)
+
+    def _validate_deliverables_grounding(
+        self,
+        response: DeliverablesResponse,
+        request: DeliverablesRequest,
+    ) -> None:
+        """Validate requirement links, reject unconfirmed/MISSING items, and enforce scope_out."""
+        req_by_id = {item.id: item for item in request.analysis.requirements}
+        confirmed_ids = {
+            item.id
+            for item in request.analysis.requirements
+            if item.status == RequirementStatus.CONFIRMED
+        }
+        brief_scope_in = request.project_brief.scope_in if request.project_brief else []
+        brief_scope_out = request.project_brief.scope_out if request.project_brief else []
+
+        for deliverable in response.deliverables:
+            if not deliverable.related_requirement_ids:
+                logger.warning(
+                    "Groq returned deliverable without related_requirement_ids: model=%s del_id=%s",
+                    self._model,
+                    deliverable.id,
+                )
+                raise AIProviderError(
+                    message="AI provider returned a deliverable without requirement references.",
+                )
+
+            has_approved_link = False
+            for req_id in deliverable.related_requirement_ids:
+                if req_id not in req_by_id:
+                    logger.warning(
+                        "Groq returned hallucinated requirement ID in deliverable: model=%s del_id=%s req_id=%s",
+                        self._model,
+                        deliverable.id,
+                        req_id,
+                    )
+                    raise AIProviderError(
+                        message="AI provider referenced an unknown requirement ID in deliverables.",
+                    )
+
+                linked_req = req_by_id[req_id]
+                resolved_in_brief = bool(
+                    brief_scope_in and self._matches_scope_items(linked_req.title, brief_scope_in)
+                )
+
+                if linked_req.status == RequirementStatus.MISSING and not resolved_in_brief:
+                    logger.warning(
+                        "Groq generated deliverable linked to MISSING requirement: model=%s del_id=%s req_id=%s",
+                        self._model,
+                        deliverable.id,
+                        req_id,
+                    )
+                    raise AIProviderError(
+                        message="AI provider generated a deliverable for an unconfirmed missing requirement.",
+                    )
+
+                if req_id in confirmed_ids or resolved_in_brief:
+                    has_approved_link = True
+
+            if not has_approved_link:
+                logger.warning(
+                    "Groq generated deliverable backed only by unconfirmed requirements: model=%s del_id=%s",
+                    self._model,
+                    deliverable.id,
+                )
+                raise AIProviderError(
+                    message="AI provider generated a deliverable from unconfirmed requirements.",
+                )
+
+            if brief_scope_out:
+                norm_title = _normalize_whitespace_lower(deliverable.title)
+                norm_desc = _normalize_whitespace_lower(deliverable.description)
+                for excluded in brief_scope_out:
+                    norm_excluded = _normalize_whitespace_lower(excluded)
+                    if len(norm_excluded) < 4:
+                        continue
+                    excluded_pat = re.compile(rf"(?<!\w){re.escape(norm_excluded)}(?!\w)")
+                    title_pat = (
+                        re.compile(rf"(?<!\w){re.escape(norm_title)}(?!\w)")
+                        if len(norm_title) >= 4
+                        else None
+                    )
+                    if (
+                        excluded_pat.search(norm_title)
+                        or excluded_pat.search(norm_desc)
+                        or (title_pat is not None and title_pat.search(norm_excluded))
+                    ):
+                        logger.warning(
+                            "Groq generated deliverable violating ProjectBrief.scope_out: model=%s del_id=%s",
+                            self._model,
+                            deliverable.id,
+                        )
+                        raise AIProviderError(
+                            message="AI provider generated a deliverable for explicitly excluded scope.",
+                        )
+
+    def _normalize_deliverables(
+        self,
+        response: DeliverablesResponse,
+    ) -> DeliverablesResponse:
+        """Deduplicate deliverables by normalized title and enforce completed=False."""
+        seen_by_title: dict[str, int] = {}
+        deduped: list[DeliverableItem] = []
+
+        for item in response.deliverables:
+            if item.completed is not False:
+                logger.info(
+                    "Normalized deliverable completed flag to False: model=%s del_id=%s",
+                    self._model,
+                    item.id,
+                )
+            norm_title = _normalize_whitespace_lower(item.title)
+            if norm_title in seen_by_title:
+                logger.info(
+                    "Deduplicated duplicate deliverable item: model=%s del_id=%s",
+                    self._model,
+                    item.id,
+                )
+                existing_idx = seen_by_title[norm_title]
+                existing_item = deduped[existing_idx]
+                merged_ids = list(
+                    dict.fromkeys(
+                        [*existing_item.related_requirement_ids, *item.related_requirement_ids]
+                    )
+                )
+                deduped[existing_idx] = existing_item.model_copy(
+                    update={"related_requirement_ids": merged_ids, "completed": False}
+                )
+            else:
+                seen_by_title[norm_title] = len(deduped)
+                deduped.append(item.model_copy(update={"completed": False}))
+
+        return DeliverablesResponse(
+            deliverables=deduped,
+            total_deliverables=len(deduped),
+        )
+
+    async def generate_deliverables(
+        self,
+        request: DeliverablesRequest,
+    ) -> DeliverablesResponse:
+        """Generate and validate an actionable deliverables checklist."""
+        has_confirmed = any(
+            item.status == RequirementStatus.CONFIRMED
+            for item in request.analysis.requirements
+        )
+        has_brief_scope = bool(
+            request.project_brief is not None and request.project_brief.scope_in
+        )
+        if not has_confirmed and not has_brief_scope:
+            return DeliverablesResponse(deliverables=[], total_deliverables=0)
+
+        parsed_payload = await self._execute_json_completion(
+            system_prompt=DELIVERABLES_SYSTEM_PROMPT,
+            user_prompt=self._build_deliverables_prompt(request),
+            schema_name="briefready_deliverables_response",
+            json_schema=DELIVERABLES_RESPONSE_JSON_SCHEMA,
+        )
+
+        try:
+            validated = DeliverablesResponse.model_validate(parsed_payload)
+        except ValidationError as exc:
+            logger.error(
+                "Groq response failed DeliverablesResponse validation: model=%s error_count=%d",
+                self._model,
+                exc.error_count(),
+            )
+            raise AIProviderError(
+                message="AI analysis provider response failed deliverables schema validation.",
+            ) from exc
+
+        self._validate_deliverables_grounding(validated, request)
+        return self._normalize_deliverables(validated)
