@@ -1,7 +1,8 @@
 """Application configuration loaded from environment variables."""
 
 import json
-from typing import Annotated
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -10,6 +11,18 @@ DEFAULT_DEV_CORS_ORIGINS: list[str] = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 ]
+
+
+def _normalize_blank_secret(value: object) -> object:
+    """Treat empty or whitespace-only SecretStr/string values as None."""
+    if value is None:
+        return None
+    if isinstance(value, SecretStr):
+        return value if value.get_secret_value().strip() else None
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped if stripped else None
+    return value
 
 
 class Settings(BaseSettings):
@@ -57,6 +70,45 @@ class Settings(BaseSettings):
         description="Timeout in seconds for Groq API requests.",
     )
 
+    # Supabase PostgreSQL / asyncpg connection pool configuration
+    database_url: SecretStr | None = Field(
+        default=None,
+        description="PostgreSQL DSN secret for Supabase connection pool initialization.",
+    )
+    db_pool_min_size: int = Field(
+        default=1,
+        ge=1,
+        le=50,
+        description="Minimum number of connections maintained by the asyncpg pool.",
+    )
+    db_pool_max_size: int = Field(
+        default=10,
+        ge=1,
+        le=100,
+        description="Maximum number of connections allowed in the asyncpg pool.",
+    )
+    db_command_timeout: float = Field(
+        default=30.0,
+        gt=0.0,
+        le=300.0,
+        description="Command execution timeout in seconds for asyncpg queries.",
+    )
+    db_connection_mode: Literal[
+        "auto",
+        "direct",
+        "session_pooler",
+        "transaction_pooler",
+    ] = Field(
+        default="auto",
+        description="Connection mode; 'transaction_pooler' or port 6543 in 'auto' disables statement caching.",
+    )
+    db_statement_cache_size: int | None = Field(
+        default=None,
+        ge=0,
+        le=1024,
+        description="Optional explicit asyncpg statement_cache_size override.",
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -67,14 +119,30 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_blank_groq_api_key(cls, value: object) -> object:
         """Treat empty or whitespace-only GROQ_API_KEY values as None."""
-        if value is None:
+        return _normalize_blank_secret(value)
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def validate_database_url(cls, value: object) -> object:
+        """Normalize blank DATABASE_URL to None and validate PostgreSQL DSN scheme safely."""
+        normalized = _normalize_blank_secret(value)
+        if normalized is None:
             return None
-        if isinstance(value, SecretStr):
-            return value if value.get_secret_value().strip() else None
-        if isinstance(value, str):
-            stripped = value.strip()
-            return stripped if stripped else None
-        return value
+
+        raw_dsn = (
+            normalized.get_secret_value()
+            if isinstance(normalized, SecretStr)
+            else str(normalized)
+        )
+        try:
+            parsed = urlsplit(raw_dsn)
+        except ValueError as exc:
+            raise ValueError("DATABASE_URL is not a valid PostgreSQL connection URI.") from exc
+
+        if parsed.scheme not in {"postgresql", "postgres"} or not parsed.hostname:
+            raise ValueError("DATABASE_URL must use a postgresql:// or postgres:// URI with a host.")
+
+        return normalized
 
     @field_validator("groq_model", mode="before")
     @classmethod
@@ -107,8 +175,8 @@ class Settings(BaseSettings):
         raise ValueError("CORS_ALLOWED_ORIGINS must be a comma-separated string or list of origin URLs.")
 
     @model_validator(mode="after")
-    def validate_cors_security(self) -> "Settings":
-        """Enforce strict CORS origin and credential rules, especially in production."""
+    def validate_settings_consistency(self) -> "Settings":
+        """Enforce CORS security and database pool bounds."""
         is_production = self.environment.strip().lower() == "production"
 
         if is_production and "cors_allowed_origins" not in self.model_fields_set:
@@ -120,7 +188,28 @@ class Settings(BaseSettings):
         if self.cors_allow_credentials and "*" in self.cors_allowed_origins:
             raise ValueError("Wildcard '*' cannot be combined with cors_allow_credentials=True.")
 
+        if self.db_pool_min_size > self.db_pool_max_size:
+            raise ValueError("db_pool_min_size cannot exceed db_pool_max_size.")
+
         return self
+
+    def resolve_db_statement_cache_size(self) -> int | None:
+        """Determine asyncpg statement_cache_size from explicit override or connection mode."""
+        if self.db_statement_cache_size is not None:
+            return self.db_statement_cache_size
+
+        if self.db_connection_mode == "transaction_pooler":
+            return 0
+
+        if self.db_connection_mode == "auto" and self.database_url is not None:
+            try:
+                parsed = urlsplit(self.database_url.get_secret_value())
+                if parsed.port == 6543:
+                    return 0
+            except ValueError:
+                return None
+
+        return None
 
 
 settings = Settings()

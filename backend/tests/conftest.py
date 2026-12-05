@@ -4,13 +4,18 @@ from collections.abc import Iterator
 
 import pytest
 
+from app.core import config as config_module
+from app.db.pool import reset_db_pool_state
 from app.services import analysis_service as analysis_service_module
 
 
 @pytest.fixture(autouse=True)
 def isolate_from_local_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Ensure automated tests never depend on backend/.env or make live Groq API calls."""
+    """Ensure automated tests never depend on backend/.env or make live external calls."""
     monkeypatch.setattr(analysis_service_module.settings, "groq_api_key", None)
+    monkeypatch.setattr(config_module.settings, "database_url", None)
     analysis_service_module.clear_cached_analyzers()
+    reset_db_pool_state()
     yield
     analysis_service_module.clear_cached_analyzers()
+    reset_db_pool_state()
