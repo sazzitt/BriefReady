@@ -28,6 +28,14 @@ function App() {
         >
           Count is {count}
         </button>
+        <div
+          data-testid="tailwind-verification"
+          className="w-full max-w-md rounded-xl bg-slate-900 p-4 text-left text-white md:max-w-lg md:p-6"
+        >
+          <p className="text-sm font-semibold text-sky-300 md:text-base">
+            Tailwind CSS Ready
+          </p>
+        </div>
       </section>
 
       <div className="ticks"></div>
