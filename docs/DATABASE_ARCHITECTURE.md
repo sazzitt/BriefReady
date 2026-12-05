@@ -505,12 +505,12 @@ CREATE TRIGGER trg_deliverables_02_set_updated_at
    - Creating an anonymous project generates a random claim token (`secrets.token_urlsafe(32)`), returns it once to the caller, and stores `claim_token_hash` (SHA-256 hex) + `claim_expires_at` (`now() + interval '7 days'`), enforced by `chk_projects_ownership_claim_state`.
 2. **Claiming on Sign-In:**
    - An authenticated claim endpoint validates `claim_token_hash` (constant-time comparison) and `claim_expires_at > now()`, then atomically sets `user_id = auth_user_id`, `claim_token_hash = NULL`, `claim_expires_at = NULL`.
-3. **RLS & Cleanup Rollout (`0002_auth_profile_sync_and_rls.sql`):**
+3. **RLS & Cleanup Rollout (`YYYYMMDDHHMMSS_auth_profile_sync_and_rls.sql`):**
    - Enables RLS (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`) with strict `auth.uid()` ownership policies (`user_id = auth.uid()`). Unclaimed `user_id IS NULL` rows fail closed and are inaccessible to `anon` and `authenticated` clients; expired unclaimed rows can be pruned on schedule.
 
 ---
 
 ## 6. Migration Plan
 
-1. `supabase/migrations/0001_initial_briefready_schema.sql`: Trigger functions, 9 tables, `chk_projects_ownership_claim_state`, composite FKs, indexes, and triggers.
-2. `supabase/migrations/0002_auth_profile_sync_and_rls.sql` (Deferred to Auth/RLS phase): `auth.users` → `public.users` sync trigger + fail-closed RLS policies.
+1. `supabase/migrations/20261205185300_initial_schema.sql`: Trigger functions, 9 tables, `chk_projects_ownership_claim_state`, composite FKs, indexes, and triggers.
+2. `supabase/migrations/YYYYMMDDHHMMSS_auth_profile_sync_and_rls.sql` (Deferred to Auth/RLS phase; see `docs/DATABASE_SECURITY.md`): `auth.users` → `public.users` sync trigger, privilege revocations/`ALTER DEFAULT PRIVILEGES`, and fail-closed RLS policies.
