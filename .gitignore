@@ -56,3 +56,4 @@ Thumbs.db
 node_modules/
 *.local
 *.tsbuildinfo
+!frontend/src/lib/

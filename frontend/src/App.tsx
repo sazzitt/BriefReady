@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from '@/components/ui/button'
 import heroImg from './assets/hero.png'
 import reactLogo from './assets/react.svg'
 import viteLogo from './assets/vite.svg'
@@ -35,6 +36,11 @@ function App() {
           <p className="text-sm font-semibold text-sky-300 md:text-base">
             Tailwind CSS Ready
           </p>
+        </div>
+        <div className="flex items-center justify-center gap-3">
+          <Button type="button" data-testid="shadcn-button-verification">
+            shadcn/ui Button
+          </Button>
         </div>
       </section>
 
