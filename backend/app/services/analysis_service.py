@@ -68,18 +68,22 @@ async def close_analysis_resources() -> None:
             )
 
 
-def get_analysis_service() -> AnalysisService:
-    """FastAPI dependency provider for AnalysisService."""
+def get_configured_groq_analyzer() -> GroqAIAnalyzer | None:
+    """Return the shared cached GroqAIAnalyzer if GROQ_API_KEY is configured, else None."""
     if settings.groq_api_key is None:
-        return AnalysisService(analyzer=None)
+        return None
 
     api_key_value = settings.groq_api_key.get_secret_value().strip()
     if not api_key_value:
-        return AnalysisService(analyzer=None)
+        return None
 
-    analyzer = _get_cached_groq_analyzer(
+    return _get_cached_groq_analyzer(
         api_key=api_key_value,
         model=settings.groq_model,
         timeout_seconds=settings.groq_timeout_seconds,
     )
-    return AnalysisService(analyzer=analyzer)
+
+
+def get_analysis_service() -> AnalysisService:
+    """FastAPI dependency provider for AnalysisService."""
+    return AnalysisService(analyzer=get_configured_groq_analyzer())
