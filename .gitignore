@@ -51,3 +51,8 @@ htmlcov/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Frontend (Node / Vite / TypeScript)
+node_modules/
+*.local
+*.tsbuildinfo
