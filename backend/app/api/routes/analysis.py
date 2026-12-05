@@ -20,9 +20,21 @@ router = APIRouter(tags=["Analysis"])
             "model": ErrorResponse,
             "description": "Validation error for malformed or empty client request.",
         },
+        429: {
+            "model": ErrorResponse,
+            "description": "AI provider rate limit exceeded.",
+        },
+        502: {
+            "model": ErrorResponse,
+            "description": "AI provider returned an invalid or unexpected response.",
+        },
         503: {
             "model": ErrorResponse,
-            "description": "AI analysis engine is not configured yet.",
+            "description": "AI analysis engine is not configured or temporarily unavailable.",
+        },
+        504: {
+            "model": ErrorResponse,
+            "description": "AI provider request timed out.",
         },
     },
 )

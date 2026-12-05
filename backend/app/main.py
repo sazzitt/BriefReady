@@ -1,5 +1,8 @@
 """FastAPI application entry point for BriefReady."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -7,6 +10,14 @@ from app.api.routes.health import router as health_router
 from app.api.v1.router import api_v1_router
 from app.core.config import Settings, settings
 from app.core.exceptions import register_exception_handlers
+from app.services.analysis_service import close_analysis_resources
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Manage application startup and graceful shutdown of shared resources."""
+    yield
+    await close_analysis_resources()
 
 
 def create_application(app_settings: Settings | None = None) -> FastAPI:
@@ -19,6 +30,7 @@ def create_application(app_settings: Settings | None = None) -> FastAPI:
         description="Backend API for BriefReady.",
         docs_url="/docs",
         redoc_url="/redoc",
+        lifespan=lifespan,
     )
 
     application.add_middleware(

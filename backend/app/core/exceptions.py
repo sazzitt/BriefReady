@@ -27,7 +27,7 @@ class AppException(Exception):
 
 
 class ServiceUnavailableError(AppException):
-    """Raised when a required backend capability or external engine is unconfigured."""
+    """Raised when a required backend capability or external engine is unavailable."""
 
     def __init__(
         self,
@@ -37,6 +37,54 @@ class ServiceUnavailableError(AppException):
         super().__init__(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             code="SERVICE_UNAVAILABLE",
+            message=message,
+            details=details,
+        )
+
+
+class RateLimitExceededError(AppException):
+    """Raised when an upstream AI provider enforces a rate limit (HTTP 429)."""
+
+    def __init__(
+        self,
+        message: str = "AI provider rate limit exceeded. Please try again shortly.",
+        details: list[dict[str, object]] | None = None,
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            code="RATE_LIMIT_EXCEEDED",
+            message=message,
+            details=details,
+        )
+
+
+class AIProviderTimeoutError(AppException):
+    """Raised when an upstream AI provider request times out."""
+
+    def __init__(
+        self,
+        message: str = "AI analysis request timed out. Please try again.",
+        details: list[dict[str, object]] | None = None,
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            code="AI_PROVIDER_TIMEOUT",
+            message=message,
+            details=details,
+        )
+
+
+class AIProviderError(AppException):
+    """Raised when the AI provider returns an invalid, unusable, or unexpected response."""
+
+    def __init__(
+        self,
+        message: str = "AI analysis provider returned an invalid or unexpected response.",
+        details: list[dict[str, object]] | None = None,
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            code="AI_PROVIDER_ERROR",
             message=message,
             details=details,
         )

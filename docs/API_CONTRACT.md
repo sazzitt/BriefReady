@@ -2,7 +2,7 @@
 
 **Prepared for:** Sushma (Frontend)  
 **Author:** Sajit Thakur (Team Leader + AI & Backend Developer)  
-**Status:** Phase 2 — Task 2.3 (Configurable CORS middleware active; `POST /api/v1/analyze` wired and returns `503` until AI engine is configured)
+**Status:** Phase 3 — Task 3.1 (Groq AI provider adapter integrated; requires `GROQ_API_KEY` in `backend/.env` for live analysis, otherwise returns `503 Service Unavailable`)
 
 ---
 
@@ -173,7 +173,7 @@ All error responses share the unified `ErrorResponse` envelope:
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `error.code` | `string` | Yes | Machine-readable error identifier (`VALIDATION_ERROR`, `SERVICE_UNAVAILABLE`, `HTTP_<status>`) |
+| `error.code` | `string` | Yes | Machine-readable error identifier (`VALIDATION_ERROR`, `SERVICE_UNAVAILABLE`, `RATE_LIMIT_EXCEEDED`, `AI_PROVIDER_ERROR`, `AI_PROVIDER_TIMEOUT`, `HTTP_<status>`) |
 | `error.message` | `string` | Yes | Human-readable error message suitable for logging or UI feedback |
 | `error.details` | `object[] \| null` | No | Optional field-level validation details |
 
@@ -255,3 +255,39 @@ If the Vite dev server runs on another port (for example `3000`), add it to `bac
 ```env
 CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000
 ```
+
+---
+
+## 6. Groq AI Provider Configuration
+
+`POST /api/v1/analyze` uses `GroqAIAnalyzer` (implementing `BaseAIAnalyzer`) via `groq.AsyncGroq`.
+
+### Environment Variables (`backend/.env`)
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `GROQ_API_KEY` | For live AI analysis | `null` (unset) | Secret Groq API key loaded via `SecretStr`. Never commit or expose in logs/responses. |
+| `GROQ_MODEL` | No | `openai/gpt-oss-120b` | Groq chat completion model identifier. |
+| `GROQ_TIMEOUT_SECONDS` | No | `30.0` | Request timeout in seconds (`> 0` and `<= 300`). |
+
+### Safe API-Key Setup Instructions
+1. Copy `backend/.env.example` to `backend/.env` (note: `.env` is ignored by `.gitignore`).
+2. Add your Groq key to `backend/.env` (never commit this file or paste real keys into source control):
+   ```env
+   GROQ_API_KEY=your-actual-groq-api-key
+   GROQ_MODEL=openai/gpt-oss-120b
+   GROQ_TIMEOUT_SECONDS=30.0
+   ```
+3. Restart the FastAPI server so `Settings` loads the key.
+
+### Expected Provider Failure Behavior
+All provider errors are sanitized into the unified `ErrorResponse` envelope (no raw stack traces, upstream tokens, or credentials are ever exposed):
+
+| Condition | HTTP Status | `error.code` |
+| --- | --- | --- |
+| `GROQ_API_KEY` not configured | `503` | `SERVICE_UNAVAILABLE` |
+| Groq authentication / permission failure | `503` | `SERVICE_UNAVAILABLE` |
+| Groq network connection failure or upstream `5xx` | `503` | `SERVICE_UNAVAILABLE` |
+| Groq rate limit exceeded | `429` | `RATE_LIMIT_EXCEEDED` |
+| Groq request timeout | `504` | `AI_PROVIDER_TIMEOUT` |
+| Invalid JSON, empty output, or Pydantic schema mismatch | `502` | `AI_PROVIDER_ERROR` |
