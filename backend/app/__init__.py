@@ -1,0 +1,1 @@
+"""BriefReady backend application package."""

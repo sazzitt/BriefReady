@@ -1,0 +1,257 @@
+# BriefReady — API Contract (Frontend Coordination)
+
+**Prepared for:** Sushma (Frontend)  
+**Author:** Sajit Thakur (Team Leader + AI & Backend Developer)  
+**Status:** Phase 2 — Task 2.3 (Configurable CORS middleware active; `POST /api/v1/analyze` wired and returns `503` until AI engine is configured)
+
+---
+
+## 1. Existing Active Endpoints
+
+### `GET /health`
+Returns service health and environment metadata.
+
+**Response (`200 OK`):**
+```json
+{
+  "status": "ok",
+  "service": "BriefReady API",
+  "version": "0.1.0",
+  "environment": "development"
+}
+```
+
+---
+
+## 2. Client Request Analysis Endpoint
+
+### Endpoint Details
+- **URL:** `/api/v1/analyze`
+- **HTTP Method:** `POST`
+- **Content-Type:** `application/json`
+
+### Request Schema (`ClientRequest`)
+Submitted by the frontend when sending an unstructured client request for analysis.
+
+| Field | Type | Required | Constraints / Notes |
+| --- | --- | --- | --- |
+| `original_text` | `string` | Yes | Non-empty after trimming whitespace; max 20,000 chars |
+| `project_context` | `string \| null` | No | Optional domain/platform context; max 5,000 chars; blank strings normalize to `null` |
+
+**Example Request JSON:**
+```json
+{
+  "original_text": "We need a client portal where customers can log in with email and password, upload project documents, and see status updates. The dashboard should be super fast and modern. Let us launch next month.",
+  "project_context": "B2B agency client onboarding web application"
+}
+```
+
+---
+
+### Requirement Classification Status (`RequirementStatus`)
+Allowed enum values (exact uppercase strings):
+- `"CONFIRMED"` — Clearly specified in the client request.
+- `"UNCLEAR"` — Mentioned in the client request, but ambiguous or lacking measurable acceptance criteria.
+- `"MISSING"` — Essential requirement omitted from the client request that must be defined before delivery.
+
+---
+
+### Requirement Item (`Requirement`)
+
+| Field | Type | Required | Constraints / Notes |
+| --- | --- | --- | --- |
+| `id` | `string` | Yes | Non-empty identifier (e.g., `"REQ-001"`), max 64 chars |
+| `title` | `string` | Yes | Non-empty summary title, max 200 chars |
+| `description` | `string` | Yes | Non-empty detailed description, max 2,000 chars |
+| `status` | `RequirementStatus` | Yes | `"CONFIRMED" \| "UNCLEAR" \| "MISSING"` |
+| `source_text` | `string \| null` | No | Exact client wording excerpt; `null` when `MISSING` |
+| `clarification_needed` | `boolean` | Yes | `true` when follow-up with client is needed |
+
+---
+
+### Successful Response Structure (`200 OK` — `AnalysisResponse`)
+
+| Field | Type | Required | Constraints / Notes |
+| --- | --- | --- | --- |
+| `original_request` | `string` | Yes | Non-empty original request text |
+| `requirements` | `Requirement[]` | Yes | List of extracted requirements |
+| `total_requirements` | `integer` | Yes | `>= 0`; must equal `requirements.length` |
+| `confirmed_count` | `integer` | Yes | `>= 0`; must equal count of `"CONFIRMED"` items |
+| `unclear_count` | `integer` | Yes | `>= 0`; must equal count of `"UNCLEAR"` items |
+| `missing_count` | `integer` | Yes | `>= 0`; must equal count of `"MISSING"` items |
+
+**Example Response JSON:**
+```json
+{
+  "original_request": "We need a client portal where customers can log in with email and password, upload project documents, and see status updates. The dashboard should be super fast and modern. Let us launch next month.",
+  "requirements": [
+    {
+      "id": "REQ-001",
+      "title": "Email and Password Authentication",
+      "description": "Customers must be able to sign in using email and password credentials.",
+      "status": "CONFIRMED",
+      "source_text": "customers can log in with email and password",
+      "clarification_needed": false
+    },
+    {
+      "id": "REQ-002",
+      "title": "Dashboard Performance Target",
+      "description": "Target load time and concurrency expectations are not quantified.",
+      "status": "UNCLEAR",
+      "source_text": "The dashboard should be super fast and modern.",
+      "clarification_needed": true
+    },
+    {
+      "id": "REQ-003",
+      "title": "Supported Document File Types and Size Limits",
+      "description": "Allowed file formats, maximum upload size, and retention rules are unspecified.",
+      "status": "MISSING",
+      "source_text": null,
+      "clarification_needed": true
+    }
+  ],
+  "total_requirements": 3,
+  "confirmed_count": 1,
+  "unclear_count": 1,
+  "missing_count": 1
+}
+```
+
+---
+
+## 3. Future Output Models (Contracts Ready)
+
+These schemas are defined in `backend/app/schemas/output_models.py` for upcoming phases:
+
+### `ProjectBrief`
+Editable structured project brief:
+```json
+{
+  "title": "Agency Client Portal MVP",
+  "summary": "Web portal enabling clients to sign in, upload documents, and track project status.",
+  "objectives": ["Centralize client file sharing and status visibility"],
+  "scope_in": ["Email/password login", "Document upload", "Status dashboard"],
+  "scope_out": ["Native mobile applications"],
+  "target_users": ["Agency clients", "Account managers"],
+  "constraints": ["Target launch within 1 month"],
+  "assumptions": ["Single workspace per client account"]
+}
+```
+
+### `DeliverableItem`
+Checklist item linked to extracted requirements:
+```json
+{
+  "id": "DEL-001",
+  "title": "Authentication Module",
+  "description": "Implement email/password login and session handling.",
+  "category": "Backend",
+  "completed": false,
+  "related_requirement_ids": ["REQ-001"]
+}
+```
+
+### `ClarificationQuestion`
+Prioritised follow-up question (`priority`: `"HIGH" | "MEDIUM" | "LOW"`):
+```json
+{
+  "id": "CLR-001",
+  "question": "Which file types and maximum file size should document uploads support?",
+  "priority": "HIGH",
+  "reason": "Required to configure storage limits and upload validation.",
+  "related_requirement_ids": ["REQ-003"],
+  "answered": false,
+  "answer": null
+}
+```
+
+---
+
+## 4. Consistent Error Response Structures
+
+All error responses share the unified `ErrorResponse` envelope:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `error.code` | `string` | Yes | Machine-readable error identifier (`VALIDATION_ERROR`, `SERVICE_UNAVAILABLE`, `HTTP_<status>`) |
+| `error.message` | `string` | Yes | Human-readable error message suitable for logging or UI feedback |
+| `error.details` | `object[] \| null` | No | Optional field-level validation details |
+
+### Validation Error (`422 Unprocessable Entity`)
+Returned when the request body is missing required fields, contains empty/whitespace `original_text`, has invalid JSON types, or is malformed JSON:
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Request validation failed.",
+    "details": [
+      {
+        "field": "body.original_text",
+        "message": "String should have at least 1 character",
+        "type": "string_too_short"
+      }
+    ]
+  }
+}
+```
+
+### Service Unavailable (`503 Service Unavailable`)
+Returned by `POST /api/v1/analyze` until the AI analysis engine is configured and enabled:
+```json
+{
+  "error": {
+    "code": "SERVICE_UNAVAILABLE",
+    "message": "AI analysis engine is not configured yet. Please try again once AI integration is enabled.",
+    "details": null
+  }
+}
+```
+
+---
+
+## 5. Frontend Integration & CORS Configuration
+
+### Local Backend Base URL
+- Default API base URL: `http://127.0.0.1:8000` (or `http://localhost:8000`)
+- Interactive Swagger docs: `http://127.0.0.1:8000/docs`
+
+### CORS Policy
+The backend uses FastAPI `CORSMiddleware` configured via environment variables in `backend/.env`:
+- **`CORS_ALLOWED_ORIGINS`** (comma-separated URLs or JSON array):
+  - Default in `development`: `http://localhost:5173,http://127.0.0.1:5173`
+  - Production (`ENVIRONMENT=production`): defaults to `[]` (no origins allowed unless explicitly configured); wildcard `*` is rejected.
+- **Allowed HTTP Methods:** `GET`, `POST`, `OPTIONS`
+- **Allowed Request Headers:** `Content-Type`, `Accept`
+- **Credentials (`CORS_ALLOW_CREDENTIALS`):** `false` by default (authentication is not yet implemented, so frontend requests must **not** set `credentials: "include"`).
+
+### Frontend `fetch` Example (React / Vite)
+```ts
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
+
+export async function analyzeClientRequest(originalText: string, projectContext?: string) {
+  const response = await fetch(`${API_BASE_URL}/api/v1/analyze`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Accept": "application/json",
+    },
+    body: JSON.stringify({
+      original_text: originalText,
+      project_context: projectContext ?? null,
+    }),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    // Unified ErrorResponse: data.error.code, data.error.message, data.error.details
+    throw data.error;
+  }
+  return data;
+}
+```
+
+### Adding Another Frontend Origin Locally
+If the Vite dev server runs on another port (for example `3000`), add it to `backend/.env`:
+```env
+CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000
+```
