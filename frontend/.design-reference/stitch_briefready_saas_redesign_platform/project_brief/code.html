@@ -1,0 +1,360 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Project Brief — BriefReady</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#171717',
+        'on-primary': '#FFFDF8',
+        'primary-container': '#EAE4D8',
+        'on-primary-container': '#20201E',
+        'secondary': '#C5AE83',
+        'on-secondary': '#171717',
+        'secondary-container': '#F4EFE4',
+        'on-secondary-container': '#20201E',
+        'surface': '#F3EFE5',
+        'on-surface': '#20201E',
+        'surface-container-low': '#EAE4D8',
+        'surface-container': '#FFFDF8',
+        'surface-container-high': '#F9F6EE',
+        'on-surface-variant': '#6F6D66',
+        'outline': '#DED8CC',
+        'outline-variant': '#E8E2D6',
+        'sidebar': '#171717',
+        'sidebar-surface': '#252525',
+        'on-sidebar': '#F3EFE5',
+        'on-sidebar-variant': '#A8A298',
+        'success': '#78816B',
+        'on-success': '#151414',
+        'success-container': '#EAEFE4',
+        'on-success-container': '#373E2E',
+        'warning': '#A66F52',
+        'on-warning': '#121111',
+        'warning-container': '#F5EAE3',
+        'on-warning-container': '#5A331F',
+        'error': '#9B3B2E',
+        'on-error': '#FFFDF8',
+        'error-container': '#F6E7E4',
+        'on-error-container': '#5B1E16',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '14px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.75px', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.4px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '500' }],
+        'body-lg': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Source+Code+Pro:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-secondary/30 selection:text-on-surface">
+  <div class="relative min-h-[1024px] flex bg-surface overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <div id="sidebar-backdrop" class="fixed inset-0 z-30 bg-primary/40 backdrop-blur-sm hidden lg:hidden" aria-hidden="true"></div>
+
+    <!-- Deep-Black Left Sidebar -->
+    <aside id="app-sidebar" class="fixed inset-y-0 left-0 z-40 w-64 min-h-[1024px] bg-sidebar border-r border-sidebar-surface flex flex-col justify-between transition-transform duration-surface-enter ease-surface-enter -translate-x-full lg:translate-x-0 lg:static lg:shrink-0" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-lg p-md">
+        <div class="flex items-center justify-between px-sm pt-xs">
+          <a href="../project-request/ProjectRequest.html" class="flex items-center gap-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary rounded-sm">
+            <div class="w-8 h-8 rounded-sm bg-sidebar-surface border border-secondary/40 flex items-center justify-center shrink-0">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M5.5 4H12.5C14.7091 4 16.5 5.79086 16.5 8C16.5 10.2091 14.7091 12 12.5 12H5.5M5.5 12H13.5C15.9853 12 18 14.0147 18 16.5C18 18.9853 15.9853 21 13.5 21H5.5V4Z" stroke="#F3EFE5" stroke-width="1.75" stroke-linejoin="round"></path>
+                <path d="M9.5 8H12.5" stroke="#C5AE83" stroke-width="1.75" stroke-linecap="round"></path>
+                <path d="M9.5 16.5L11.5 18.5L15.2 14.6" stroke="#C5AE83" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+            <span class="font-headline text-headline-md text-on-sidebar sidebar-label" data-design-text-token="headline-md">BriefReady</span>
+          </a>
+          <button id="sidebar-close-mobile" type="button" aria-label="Close navigation" class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-sm text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <nav aria-label="Primary" class="flex flex-col gap-xs">
+          <a href="../project-request/ProjectRequest.html" class="flex items-center gap-sm px-3 py-2.5 rounded-DEFAULT border border-transparent text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">description</span>
+            <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Project Request</span>
+          </a>
+          <a href="../results-dashboard/ResultsDashboard.html" class="flex items-center gap-sm px-3 py-2.5 rounded-DEFAULT border border-transparent text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">dashboard</span>
+            <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Results Dashboard</span>
+          </a>
+          <a href="../project-brief/ProjectBrief.html" aria-current="page" class="flex items-center gap-sm px-3 py-2.5 rounded-DEFAULT bg-secondary/15 border border-secondary/40 text-on-sidebar transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px] text-secondary shrink-0" aria-hidden="true">article</span>
+            <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Project Brief</span>
+          </a>
+          <a href="../deliverables-checklist/DeliverablesChecklist.html" class="flex items-center gap-sm px-3 py-2.5 rounded-DEFAULT border border-transparent text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">check_box</span>
+            <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Deliverables Checklist</span>
+          </a>
+          <a href="../clarification-questions/ClarificationQuestions.html" class="flex items-center justify-between gap-sm px-3 py-2.5 rounded-DEFAULT border border-transparent text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+            <span class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">help_outline</span>
+              <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Clarification Questions</span>
+            </span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-sm bg-secondary text-on-secondary font-mono text-mono-sm tabular-nums sidebar-label" data-design-text-token="mono-sm">3</span>
+          </a>
+        </nav>
+
+        <div class="pt-md border-t border-sidebar-surface flex flex-col gap-sm sidebar-label">
+          <div class="flex items-center justify-between px-sm">
+            <span class="font-label text-label-sm text-on-sidebar-variant uppercase tracking-wider" data-design-text-token="label-sm">Projects</span>
+            <a href="../project-request/ProjectRequest.html" class="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface font-label text-label-sm transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">add</span>
+              <span data-design-text-token="label-sm">New</span>
+            </a>
+          </div>
+          <div class="flex flex-col gap-xs">
+            <a href="../results-dashboard/ResultsDashboard.html" class="flex items-center justify-between gap-sm px-3 py-2 rounded-DEFAULT bg-sidebar-surface border border-secondary/30 text-on-sidebar transition-colors duration-state-change">
+              <span class="flex items-center gap-sm min-w-0">
+                <span class="w-2 h-2 rounded-full bg-secondary shrink-0" aria-hidden="true"></span>
+                <span class="font-body text-body-md truncate" data-design-text-token="body-md">Meridian FinTech Portal</span>
+              </span>
+            </a>
+            <a href="../results-dashboard/ResultsDashboard.html" class="flex items-center justify-between gap-sm px-3 py-2 rounded-DEFAULT text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+              <span class="flex items-center gap-sm min-w-0">
+                <span class="w-2 h-2 rounded-full bg-success shrink-0" aria-hidden="true"></span>
+                <span class="font-body text-body-md truncate" data-design-text-token="body-md">Kestrel Health Portal</span>
+              </span>
+            </a>
+            <a href="../results-dashboard/ResultsDashboard.html" class="flex items-center justify-between gap-sm px-3 py-2 rounded-DEFAULT text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+              <span class="flex items-center gap-sm min-w-0">
+                <span class="w-2 h-2 rounded-full bg-warning shrink-0" aria-hidden="true"></span>
+                <span class="font-body text-body-md truncate" data-design-text-token="body-md">Vanguard B2B Store</span>
+              </span>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-md border-t border-sidebar-surface flex flex-col gap-sm">
+        <a href="#" class="flex items-center gap-sm px-3 py-2 rounded-DEFAULT text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">settings</span>
+          <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Settings</span>
+        </a>
+        <div class="flex items-center gap-sm px-sm py-2 rounded-DEFAULT bg-sidebar-surface border border-secondary/20">
+          <div class="w-8 h-8 rounded-full bg-secondary text-on-secondary flex items-center justify-center shrink-0">
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">AR</span>
+          </div>
+          <div class="flex flex-col min-w-0 sidebar-label">
+            <span class="font-label text-label-lg text-on-sidebar truncate" data-design-text-token="label-lg">Alex Rivera</span>
+            <span class="font-label text-label-sm text-on-sidebar-variant truncate" data-design-text-token="label-sm">Product Architect</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Column -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <header class="sticky top-0 z-20 h-16 bg-surface-container/80 backdrop-blur-md border-b border-outline px-md lg:px-xl flex items-center justify-between gap-md">
+        <div class="flex items-center gap-sm min-w-0">
+          <button id="sidebar-open-mobile" type="button" aria-label="Open navigation" class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">menu</span>
+          </button>
+          <button id="sidebar-collapse-btn" type="button" aria-label="Collapse sidebar" class="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dock_to_right</span>
+          </button>
+          <nav aria-label="Breadcrumb" class="flex items-center gap-sm min-w-0">
+            <span class="font-label text-label-lg text-on-surface-variant hidden sm:inline" data-design-text-token="label-lg">Project Workspace</span>
+            <span class="text-on-surface-variant/50 hidden sm:inline" aria-hidden="true">/</span>
+            <span class="font-title text-title-md text-on-surface truncate" data-design-text-token="title-md">Project Brief</span>
+          </nav>
+        </div>
+
+        <div class="flex items-center gap-sm">
+          <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="relative hidden md:flex items-center w-64">
+            <span class="material-symbols-outlined text-[16px] text-on-surface-variant absolute left-3 pointer-events-none" aria-hidden="true">search</span>
+            <input type="search" placeholder="Search projects, specs..." class="w-full rounded-DEFAULT bg-surface-container/90 border border-outline pl-9 pr-3 py-1.5 font-body text-body-md text-on-surface placeholder:text-on-surface-variant/70 transition-colors duration-state-change focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+          </label>
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications" class="relative inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-surface-container/90 border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">notifications</span>
+            <span class="w-2 h-2 rounded-full bg-warning absolute top-2 right-2" aria-hidden="true"></span>
+          </button>
+          <button type="button" aria-label="Account menu" class="inline-flex items-center gap-xs pl-1.5 pr-2 py-1 rounded-DEFAULT bg-surface-container/90 border border-outline hover:bg-surface-container-low transition-colors duration-state-change">
+            <span class="w-6 h-6 rounded-full bg-primary flex items-center justify-center font-label text-label-sm text-on-primary" data-design-text-token="label-sm">AR</span>
+            <span class="material-symbols-outlined text-[16px] text-on-surface-variant" aria-hidden="true">expand_more</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Content -->
+      <main class="flex-1 p-md lg:p-xl max-w-6xl w-full mx-auto flex flex-col gap-lg">
+        <!-- Document Toolbar -->
+        <section class="flex flex-col md:flex-row md:items-center justify-between gap-md">
+          <div class="flex flex-col gap-xs">
+            <div class="flex flex-wrap items-center gap-sm">
+              <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Project Brief</h1>
+              <span class="font-mono text-mono-sm px-2.5 py-1 rounded-sm bg-surface-container border border-outline text-on-surface-variant" data-design-text-token="mono-sm">v2.4 · Draft</span>
+            </div>
+            <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">Meridian FinTech Client Portal · Ready for stakeholder sign-off</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-sm">
+            <button type="button" class="inline-flex items-center gap-sm px-md py-2 rounded-DEFAULT bg-surface-container border border-outline text-on-surface font-label text-label-lg hover:bg-surface-container-low transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+              <span data-design-text-token="label-lg">Edit Brief</span>
+            </button>
+            <button type="button" class="inline-flex items-center gap-sm px-md py-2 rounded-DEFAULT bg-surface-container border border-outline text-on-surface font-label text-label-lg hover:bg-surface-container-low transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">content_copy</span>
+              <span data-design-text-token="label-lg">Copy Markdown</span>
+            </button>
+            <button type="button" class="inline-flex items-center gap-sm px-md py-2 rounded-DEFAULT bg-primary text-on-primary font-label text-label-lg hover:bg-sidebar-surface transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[16px] text-secondary" aria-hidden="true">download</span>
+              <span data-design-text-token="label-lg">Export Brief</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Document Reader Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-lg items-start">
+          <!-- Frosted Ivory Outline Navigation -->
+          <aside class="lg:col-span-3 rounded-lg bg-surface-container/85 backdrop-blur-md border border-outline p-md lg:sticky lg:top-24 flex flex-col gap-xs shadow-[0_2px_12px_rgba(23,23,23,0.03)]">
+            <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider px-sm pb-xs" data-design-text-token="label-sm">Contents</span>
+            <a href="#exec-summary" class="px-sm py-1.5 rounded-sm bg-secondary-container border border-secondary/50 text-on-surface font-label text-label-lg" data-design-text-token="label-lg">Executive Summary</a>
+            <a href="#scope" class="px-sm py-1.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low font-label text-label-lg transition-colors duration-state-change" data-design-text-token="label-lg">Scope &amp; Objectives</a>
+            <a href="#personas" class="px-sm py-1.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low font-label text-label-lg transition-colors duration-state-change" data-design-text-token="label-lg">Roles &amp; Permissions</a>
+            <a href="#architecture" class="px-sm py-1.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low font-label text-label-lg transition-colors duration-state-change" data-design-text-token="label-lg">Technical Constraints</a>
+            <a href="#milestones" class="px-sm py-1.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low font-label text-label-lg transition-colors duration-state-change" data-design-text-token="label-lg">Target Timeline</a>
+          </aside>
+
+          <!-- Document Body -->
+          <article class="lg:col-span-9 rounded-lg bg-surface-container border border-outline p-lg lg:p-xl shadow-[0_4px_24px_rgba(23,23,23,0.05)] flex flex-col gap-xl">
+            <section id="exec-summary" class="flex flex-col gap-sm max-w-prose">
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">1. Executive Summary</h2>
+              <p class="font-body text-body-lg text-on-surface-variant text-pretty" data-design-text-token="body-lg">
+                Meridian FinTech is replacing its manual email-based institutional KYC onboarding workflow with a dedicated self-service web portal. The primary objective is to compress average onboarding turnaround from 6–8 business days to under 48 hours while maintaining full SOC 2 Type II auditability.
+              </p>
+            </section>
+
+            <section id="scope" class="flex flex-col gap-sm pt-lg border-t border-outline-variant max-w-prose">
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">2. Scope &amp; Objectives</h2>
+              <ul class="flex flex-col gap-sm text-body-md text-on-surface-variant list-disc pl-5">
+                <li><span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Multi-step Onboarding Flow:</span> <span data-design-text-token="body-md">Guided entity profile, beneficial owner disclosures, and encrypted PDF/ID upload with real-time validation.</span></li>
+                <li><span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Automated Status Tracking:</span> <span data-design-text-token="body-md">Transparent applicant progress states (Submitted, Under Review, Action Required, Approved).</span></li>
+                <li><span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">CRM Webhook Pipeline:</span> <span data-design-text-token="body-md">Signed outbound webhooks triggered on every compliance state transition.</span></li>
+              </ul>
+            </section>
+
+            <section id="personas" class="flex flex-col gap-md pt-lg border-t border-outline-variant">
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">3. Roles &amp; Permissions</h2>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-md">
+                <div class="rounded-DEFAULT bg-surface-container-high border border-outline p-md flex flex-col gap-xs">
+                  <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Client Admin</span>
+                  <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">Submits KYC packets, responds to document requests, views team status.</p>
+                </div>
+                <div class="rounded-DEFAULT bg-surface-container-high border border-outline p-md flex flex-col gap-xs">
+                  <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Compliance Reviewer</span>
+                  <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">Inspects uploads, flags discrepancies, approves or rejects applications.</p>
+                </div>
+                <div class="rounded-DEFAULT bg-surface-container-high border border-outline p-md flex flex-col gap-xs">
+                  <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Auditor</span>
+                  <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">Read-only access to immutable activity logs and timestamped decisions.</p>
+                </div>
+              </div>
+            </section>
+
+            <section id="architecture" class="flex flex-col gap-sm pt-lg border-t border-outline-variant max-w-prose">
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">4. Technical Constraints</h2>
+              <p class="font-body text-body-lg text-on-surface-variant text-pretty" data-design-text-token="body-lg">
+                Authentication must integrate with Meridian’s existing Okta SAML 2.0 / OIDC directory. All uploaded documents require AES-256 encryption at rest and immutable audit trails for SOC 2 Type II compliance.
+              </p>
+              <div class="rounded-DEFAULT bg-warning-container border border-warning/30 p-md flex items-start gap-sm mt-xs">
+                <span class="material-symbols-outlined text-[18px] text-on-warning-container mt-0.5 shrink-0" aria-hidden="true">info</span>
+                <p class="font-body text-body-md text-on-warning-container" data-design-text-token="body-md">
+                  Open dependency: EU GDPR document retention window and Phase 1 mobile scope are pending client confirmation in Clarification Questions.
+                </p>
+              </div>
+            </section>
+
+            <section id="milestones" class="flex flex-col gap-sm pt-lg border-t border-outline-variant max-w-prose">
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">5. Target Timeline</h2>
+              <p class="font-body text-body-lg text-on-surface-variant text-pretty" data-design-text-token="body-lg">
+                Target production launch is prior to Q3 institutional intake (10-week delivery window across Architecture, Core Portal, Okta SSO, and Compliance UAT).
+              </p>
+            </section>
+          </article>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const sidebar = document.getElementById('app-sidebar');
+      const backdrop = document.getElementById('sidebar-backdrop');
+      const openBtn = document.getElementById('sidebar-open-mobile');
+      const closeBtn = document.getElementById('sidebar-close-mobile');
+      const collapseBtn = document.getElementById('sidebar-collapse-btn');
+
+      if (openBtn) openBtn.addEventListener('click', function () { sidebar.classList.remove('-translate-x-full'); backdrop.classList.remove('hidden'); });
+      if (closeBtn) closeBtn.addEventListener('click', function () { sidebar.classList.add('-translate-x-full'); backdrop.classList.add('hidden'); });
+      if (backdrop) backdrop.addEventListener('click', function () { sidebar.classList.add('-translate-x-full'); backdrop.classList.add('hidden'); });
+      if (collapseBtn) {
+        collapseBtn.addEventListener('click', function () {
+          sidebar.classList.toggle('w-64');
+          sidebar.classList.toggle('w-20');
+          document.querySelectorAll('.sidebar-label').forEach(function (el) { el.classList.toggle('hidden'); });
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

@@ -1,19 +1,21 @@
+import { useState } from 'react'
 import {
   CheckSquare,
   FileCheck2,
   FileText,
-  FolderOpen,
   HelpCircle,
   LayoutDashboard,
-  ListChecks,
+  LogIn,
+  LogOut,
   Plus,
   Trash2,
   X,
 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { BrandMark } from '@/components/shared/BrandMark'
+import { useAuth } from '@/hooks/useAuth'
 import { cn } from '@/lib/utils'
 import type { WorkspaceMetrics, WorkspaceSectionId } from '@/lib/workspace-helpers'
-import type { ProjectSummary } from '@/types'
+import type { ProjectStatus, ProjectSummary } from '@/types'
 
 interface NavItem {
   id: WorkspaceSectionId
@@ -31,175 +33,333 @@ const NAV_ITEMS: NavItem[] = [
 
 interface AppSidebarProps {
   isMobileOpen?: boolean
+  isCollapsed?: boolean
   onCloseMobile?: () => void
   activeSection: WorkspaceSectionId
   onSelectSection: (section: WorkspaceSectionId) => void
   metrics?: WorkspaceMetrics
   projects?: ProjectSummary[]
+  searchQuery?: string
   activeProjectId?: string | null
   onSelectProject?: (projectId: string) => void
   onNewProject?: () => void
   onDeleteProject?: (projectId: string) => void
+  onOpenAuthModal: () => void
 }
 
-function getSectionBadge(id: WorkspaceSectionId, metrics?: WorkspaceMetrics): string | null {
-  if (!metrics) {
-    return null
+function getStatusDotClass(status: ProjectStatus): string {
+  switch (status) {
+    case 'BRIEF_READY':
+      return 'bg-olive'
+    case 'IN_CLARIFICATION':
+      return 'bg-terracotta'
+    case 'ARCHIVED':
+      return 'bg-sidebar-muted'
+    default:
+      return 'bg-champagne'
   }
-  if (id === 'results-dashboard' && metrics.requirementsCount > 0) {
-    return String(metrics.requirementsCount)
+}
+
+function getUserInitials(email: string | undefined, fullName?: string): string {
+  const source = fullName?.trim() || email?.trim() || 'BR'
+  const parts = source.split(/[\s@._-]+/).filter(Boolean)
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
   }
-  if (id === 'clarification-questions' && metrics.openClarificationsCount > 0) {
-    return String(metrics.openClarificationsCount)
-  }
-  if (id === 'deliverables-checklist' && metrics.totalDeliverablesCount > 0) {
-    return `${metrics.completedDeliverablesCount}/${metrics.totalDeliverablesCount}`
-  }
-  return null
+  return source.slice(0, 2).toUpperCase()
 }
 
 function SidebarContent({
+  isCollapsed = false,
   onCloseMobile,
   activeSection,
   onSelectSection,
   metrics,
   projects = [],
+  searchQuery = '',
   activeProjectId,
   onSelectProject,
   onNewProject,
   onDeleteProject,
+  onOpenAuthModal,
 }: Omit<AppSidebarProps, 'isMobileOpen'>) {
+  const { status, user, signOut } = useAuth()
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+
+  const trimmedQuery = searchQuery.trim().toLowerCase()
+  const filteredProjects = trimmedQuery
+    ? projects.filter(
+        (p) =>
+          p.title.toLowerCase().includes(trimmedQuery) ||
+          p.original_text.toLowerCase().includes(trimmedQuery),
+      )
+    : projects
+
   function handleNavClick(sectionId: WorkspaceSectionId) {
     onSelectSection(sectionId)
     onCloseMobile?.()
   }
 
   return (
-    <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-sidebar-border px-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground shadow-xs">
-            <ListChecks className="size-4" aria-hidden="true" />
-          </div>
-          <span className="text-base font-semibold tracking-tight">BriefReady</span>
-        </div>
-        {onCloseMobile ? (
-          <Button
+    <div className="flex h-full flex-col justify-between border-r border-sidebar-surface bg-sidebar text-sidebar-foreground">
+      <div className="flex min-h-0 flex-1 flex-col gap-6 p-4">
+        {/* Brand */}
+        <div
+          className={cn(
+            'flex items-center pt-1',
+            isCollapsed ? 'justify-center' : 'justify-between px-1',
+          )}
+        >
+          <button
             type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={onCloseMobile}
-            aria-label="Close navigation menu"
-            className="md:hidden"
+            onClick={() => handleNavClick('request-input')}
+            className="flex items-center gap-2.5 rounded-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-champagne"
           >
-            <X className="size-4" aria-hidden="true" />
-          </Button>
-        ) : null}
-      </div>
+            <BrandMark size="sm" />
+            {!isCollapsed ? (
+              <span className="text-[18px] font-semibold tracking-[-0.2px] text-sidebar-foreground">
+                BriefReady
+              </span>
+            ) : null}
+          </button>
+          {onCloseMobile ? (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Close navigation"
+              className="inline-flex size-8 items-center justify-center rounded-[6px] text-sidebar-muted transition-colors hover:bg-sidebar-surface hover:text-sidebar-foreground lg:hidden"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
 
-      <nav aria-label="Workspace navigation" className="px-3 py-4">
-        <ul className="space-y-1">
+        {/* Primary Navigation */}
+        <nav aria-label="Workspace navigation" className="flex flex-col gap-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon
             const isActive = item.id === activeSection
-            const badge = getSectionBadge(item.id, metrics)
+            const openClarifications =
+              item.id === 'clarification-questions' &&
+              metrics &&
+              metrics.openClarificationsCount > 0
+                ? metrics.openClarificationsCount
+                : null
+
             return (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  onClick={() => handleNavClick(item.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors',
-                    isActive
-                      ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground shadow-2xs ring-1 ring-sidebar-border'
-                      : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground',
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-3">
-                    <Icon
-                      className={cn(
-                        'size-4 shrink-0',
-                        isActive ? 'text-sidebar-primary' : 'text-muted-foreground',
-                      )}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {badge ? (
-                    <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                      {badge}
+              <button
+                key={item.id}
+                type="button"
+                title={isCollapsed ? item.label : undefined}
+                onClick={() => handleNavClick(item.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={cn(
+                  'flex items-center rounded-[8px] border text-left transition-colors duration-150',
+                  isCollapsed
+                    ? 'justify-center px-2 py-2.5'
+                    : 'justify-between gap-2 px-3 py-2.5',
+                  isActive
+                    ? 'border-champagne/40 bg-champagne/15 text-sidebar-foreground'
+                    : 'border-transparent text-sidebar-muted hover:bg-sidebar-surface hover:text-sidebar-foreground',
+                )}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Icon
+                    className={cn(
+                      'size-[18px] shrink-0',
+                      isActive ? 'text-champagne' : 'text-current',
+                    )}
+                    aria-hidden="true"
+                  />
+                  {!isCollapsed ? (
+                    <span className="truncate text-[13px] font-medium leading-[18px]">
+                      {item.label}
                     </span>
                   ) : null}
-                </button>
-              </li>
+                </span>
+
+                {!isCollapsed && openClarifications !== null ? (
+                  <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-[6px] bg-champagne px-1.5 font-mono text-[12px] font-medium text-primary tabular-nums">
+                    {openClarifications}
+                  </span>
+                ) : null}
+              </button>
             )
           })}
-        </ul>
-      </nav>
+        </nav>
 
-      <div className="mt-auto flex min-h-0 flex-1 flex-col border-t border-sidebar-border px-3 py-3">
-        <div className="flex items-center justify-between px-1 pb-2">
-          <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            Projects
-          </span>
-          {onNewProject ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => {
-                onNewProject()
-                onCloseMobile?.()
-              }}
-              aria-label="New project"
-            >
-              <Plus className="size-3.5" aria-hidden="true" />
-              <span>New</span>
-            </Button>
-          ) : null}
-        </div>
-
-        <ul className="flex-1 space-y-1 overflow-y-auto">
-          {projects.map((project) => {
-            const isSelected = project.id === activeProjectId
-            return (
-              <li key={project.id} className="group flex items-center gap-1">
+        {/* Saved Projects Section */}
+        {!isCollapsed ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 border-t border-sidebar-surface pt-4">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[11px] font-medium tracking-[0.06em] text-sidebar-muted uppercase">
+                Projects
+              </span>
+              {onNewProject ? (
                 <button
                   type="button"
                   onClick={() => {
-                    onSelectProject?.(project.id)
+                    onNewProject()
                     onCloseMobile?.()
                   }}
-                  className={cn(
-                    'flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors',
-                    isSelected
-                      ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
-                      : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground',
-                  )}
+                  aria-label="New project"
+                  className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-sidebar-muted transition-colors hover:bg-sidebar-surface hover:text-sidebar-foreground"
                 >
-                  <FolderOpen className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{project.title}</span>
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  <span>New</span>
                 </button>
-                {onDeleteProject ? (
-                  <button
-                    type="button"
-                    aria-label={`Delete ${project.title}`}
-                    onClick={() => onDeleteProject(project.id)}
-                    className="rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-destructive/10 hover:text-destructive focus:opacity-100"
+              ) : null}
+            </div>
+
+            <ul className="flex-1 space-y-1 overflow-y-auto pr-0.5">
+              {filteredProjects.map((project) => {
+                const isSelected = project.id === activeProjectId
+                const isConfirming = confirmDeleteId === project.id
+
+                return (
+                  <li
+                    key={project.id}
+                    className={cn(
+                      'group flex items-center justify-between gap-1 rounded-[8px] border transition-colors',
+                      isSelected
+                        ? 'border-champagne/30 bg-sidebar-surface text-sidebar-foreground'
+                        : 'border-transparent text-sidebar-muted hover:bg-sidebar-surface hover:text-sidebar-foreground',
+                    )}
                   >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                  </button>
-                ) : null}
-              </li>
-            )
-          })}
-          {projects.length === 0 ? (
-            <li className="px-2 py-2 text-xs text-muted-foreground">
-              No saved projects yet.
-            </li>
-          ) : null}
-        </ul>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeleteId(null)
+                        onSelectProject?.(project.id)
+                        onCloseMobile?.()
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-left"
+                    >
+                      <span
+                        className={cn(
+                          'size-2 shrink-0 rounded-full',
+                          getStatusDotClass(project.status),
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate text-[13px] leading-[18px]">
+                        {project.title}
+                      </span>
+                    </button>
+
+                    {onDeleteProject ? (
+                      isConfirming ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteId(null)
+                            onDeleteProject(project.id)
+                          }}
+                          onMouseLeave={() => setConfirmDeleteId(null)}
+                          className="mr-1.5 shrink-0 rounded-[6px] bg-crimson px-2 py-0.5 text-[11px] font-medium text-ivory transition-colors hover:bg-crimson/90"
+                        >
+                          Confirm
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={`Delete ${project.title}`}
+                          onClick={() => setConfirmDeleteId(project.id)}
+                          className="mr-1.5 rounded-[6px] p-1 text-sidebar-muted opacity-0 transition-opacity group-hover:opacity-100 hover:bg-crimson/20 hover:text-ivory focus:opacity-100"
+                        >
+                          <Trash2 className="size-3.5" aria-hidden="true" />
+                        </button>
+                      )
+                    ) : null}
+                  </li>
+                )
+              })}
+
+              {filteredProjects.length === 0 ? (
+                <li className="px-3 py-2 text-[12px] text-sidebar-muted">
+                  {trimmedQuery ? 'No matching projects.' : 'No saved projects yet.'}
+                </li>
+              ) : null}
+            </ul>
+          </div>
+        ) : (
+          <div className="flex-1" />
+        )}
+      </div>
+
+      {/* Bottom Account / Auth Card */}
+      <div className="border-t border-sidebar-surface p-4">
+        {status === 'authenticated' && user ? (
+          <div
+            className={cn(
+              'flex items-center rounded-[8px] border border-champagne/20 bg-sidebar-surface',
+              isCollapsed ? 'justify-center p-2' : 'justify-between gap-2 px-2.5 py-2',
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-champagne text-[12px] font-semibold text-primary">
+                {getUserInitials(
+                  user.email,
+                  typeof user.user_metadata?.full_name === 'string'
+                    ? user.user_metadata.full_name
+                    : undefined,
+                )}
+              </div>
+              {!isCollapsed ? (
+                <div className="flex min-w-0 flex-col">
+                  <span className="truncate text-[13px] font-medium text-sidebar-foreground">
+                    {typeof user.user_metadata?.full_name === 'string' &&
+                    user.user_metadata.full_name.trim()
+                      ? user.user_metadata.full_name
+                      : 'Signed-in Account'}
+                  </span>
+                  <span className="truncate text-[11px] text-sidebar-muted">
+                    {user.email}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+            {!isCollapsed ? (
+              <button
+                type="button"
+                onClick={() => {
+                  void signOut()
+                }}
+                aria-label="Sign out"
+                title="Sign out"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] text-sidebar-muted transition-colors hover:bg-sidebar hover:text-sidebar-foreground"
+              >
+                <LogOut className="size-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenAuthModal()
+              onCloseMobile?.()
+            }}
+            className={cn(
+              'flex w-full items-center rounded-[8px] border border-champagne/20 bg-sidebar-surface text-left transition-colors hover:border-champagne/40',
+              isCollapsed ? 'justify-center p-2' : 'gap-2.5 px-2.5 py-2',
+            )}
+          >
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-champagne/20 text-champagne">
+              <LogIn className="size-4" aria-hidden="true" />
+            </div>
+            {!isCollapsed ? (
+              <div className="flex min-w-0 flex-col">
+                <span className="truncate text-[13px] font-medium text-sidebar-foreground">
+                  Sign In
+                </span>
+                <span className="truncate text-[11px] text-sidebar-muted">
+                  Anonymous session active
+                </span>
+              </div>
+            ) : null}
+          </button>
+        )}
       </div>
     </div>
   )
@@ -207,30 +367,36 @@ function SidebarContent({
 
 export function AppSidebar({
   isMobileOpen = false,
+  isCollapsed = false,
   onCloseMobile,
   ...rest
 }: AppSidebarProps) {
   return (
     <>
-      <aside className="hidden w-64 shrink-0 border-r border-sidebar-border md:block">
+      <aside
+        className={cn(
+          'hidden shrink-0 transition-[width] duration-200 lg:block',
+          isCollapsed ? 'w-20' : 'w-64',
+        )}
+      >
         <div className="sticky top-0 h-screen">
-          <SidebarContent {...rest} />
+          <SidebarContent isCollapsed={isCollapsed} {...rest} />
         </div>
       </aside>
 
       {isMobileOpen ? (
         <div
-          className="fixed inset-0 z-50 flex md:hidden"
+          className="fixed inset-0 z-50 flex lg:hidden"
           role="dialog"
           aria-modal="true"
           aria-label="Mobile workspace navigation"
         >
           <div
-            className="fixed inset-0 bg-foreground/20 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-primary/40 backdrop-blur-sm"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative z-10 h-full w-72 max-w-[85vw] border-r border-sidebar-border shadow-lg">
+          <aside className="relative z-10 h-full w-72 max-w-[85vw] shadow-xl">
             <SidebarContent onCloseMobile={onCloseMobile} {...rest} />
           </aside>
         </div>

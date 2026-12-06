@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { EmptyWorkspaceState } from '@/components/shared/EmptyWorkspaceState'
 import { WorkspaceNotice } from '@/components/shared/WorkspaceNotice'
@@ -12,6 +13,7 @@ import { AppLayout } from '@/layouts/AppLayout'
 
 export function App() {
   const { error: authError, clearError: clearAuthError } = useAuth()
+  const [searchQuery, setSearchQuery] = useState('')
   const {
     projects,
     activeWorkspace,
@@ -42,8 +44,8 @@ export function App() {
   function renderActiveSection() {
     if (isLoadingWorkspace) {
       return (
-        <section className="flex items-center justify-center gap-3 rounded-xl border border-border bg-card p-10 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+        <section className="flex items-center justify-center gap-3 rounded-[14px] border border-outline bg-ivory p-10 text-[14px] text-ink-muted">
+          <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />
           <span>Loading project workspace...</span>
         </section>
       )
@@ -77,13 +79,19 @@ export function App() {
       case 'results-dashboard':
         return activeWorkspace.current_analysis_run ? (
           <ResultsDashboardView
-            analysis={activeWorkspace.current_analysis_run.analysis}
-            modelName={activeWorkspace.current_analysis_run.model_name}
-            version={activeWorkspace.current_analysis_run.version}
+            workspace={activeWorkspace}
+            metrics={metrics}
+            projects={projects}
+            searchQuery={searchQuery}
+            onSelectProject={(projectId) => {
+              void loadWorkspace(projectId, 'results-dashboard')
+            }}
+            onNewProject={startNewProject}
             onNavigateToClarifications={() =>
               setActiveSection('clarification-questions')
             }
             onNavigateToBrief={() => setActiveSection('project-brief')}
+            onNavigateToRequest={() => setActiveSection('request-input')}
           />
         ) : (
           <EmptyWorkspaceState
@@ -98,6 +106,7 @@ export function App() {
           <ProjectBriefView
             key={activeWorkspace.current_brief.id}
             persistedBrief={activeWorkspace.current_brief}
+            projectTitle={activeWorkspace.project.title}
             isSaving={isSavingBrief}
             isRegenerating={isRegeneratingBrief}
             onSaveEdits={saveBriefEdits}
@@ -115,6 +124,7 @@ export function App() {
         return (
           <DeliverablesChecklistView
             deliverables={activeWorkspace.deliverables}
+            projectTitle={activeWorkspace.project.title}
             mutatingIds={mutatingIds}
             onToggleCompleted={toggleDeliverableItem}
           />
@@ -124,6 +134,7 @@ export function App() {
         return (
           <ClarificationQuestionsView
             questions={activeWorkspace.clarifications}
+            projectTitle={activeWorkspace.project.title}
             mutatingIds={mutatingIds}
             isRegeneratingBrief={isRegeneratingBrief}
             onSaveAnswer={answerClarificationItem}
@@ -140,6 +151,8 @@ export function App() {
       metrics={metrics}
       projects={projects}
       activeProject={activeWorkspace?.project ?? null}
+      searchQuery={searchQuery}
+      onSearchQueryChange={setSearchQuery}
       isClaiming={isClaiming}
       onSelectProject={(projectId) => {
         void loadWorkspace(projectId, 'results-dashboard')

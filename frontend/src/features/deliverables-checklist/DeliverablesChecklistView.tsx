@@ -1,142 +1,210 @@
-import { CheckSquare, Loader2, Square } from 'lucide-react'
+import { CheckSquare, Download, Loader2, Square } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { PersistedDeliverableItem } from '@/types'
 
 interface DeliverablesChecklistViewProps {
   deliverables: PersistedDeliverableItem[]
+  projectTitle: string
   mutatingIds: Set<string>
   onToggleCompleted: (deliverableDbId: string, nextCompleted: boolean) => Promise<void>
 }
 
 export function DeliverablesChecklistView({
   deliverables,
+  projectTitle,
   mutatingIds,
   onToggleCompleted,
 }: DeliverablesChecklistViewProps) {
   const completedCount = deliverables.filter((item) => item.completed).length
   const totalCount = deliverables.length
-  const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0
+  const progressPercent =
+    totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0
+
+  function handleExportChecklist() {
+    const lines = [
+      `# ${projectTitle} — Deliverables Checklist`,
+      '',
+      `Progress: ${completedCount} / ${totalCount} completed (${progressPercent}%)`,
+      '',
+      ...deliverables.map(
+        (d) =>
+          `- [${d.completed ? 'x' : ' '}] **${d.id}: ${d.title}**${
+            d.category ? ` (${d.category})` : ''
+          } — ${d.description}`,
+      ),
+    ]
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = 'deliverables-checklist.md'
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
 
   return (
-    <section className="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xs sm:p-8">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-            Deliverables Checklist
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Actionable deliverables derived from confirmed scope and linked requirements.
-          </p>
+    <div className="flex flex-col gap-6">
+      {/* Header & Overall Progress */}
+      <section className="flex flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-1">
+            <h1 className="text-[24px] font-semibold leading-[32px] tracking-[-0.4px] text-ink">
+              Deliverables Checklist
+            </h1>
+            <p className="text-[14px] text-ink-muted tabular-nums">
+              {projectTitle} · {totalCount} mapped artifacts ({completedCount} completed)
+            </p>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <div className="text-left sm:text-right">
+              <span className="block text-[24px] font-semibold leading-[28px] text-ink tabular-nums">
+                {progressPercent}%
+              </span>
+              <span className="text-[12px] font-medium text-ink-muted tabular-nums">
+                {completedCount} of {totalCount} completed
+              </span>
+            </div>
+
+            {totalCount > 0 ? (
+              <button
+                type="button"
+                onClick={handleExportChecklist}
+                className="inline-flex items-center gap-1.5 rounded-[8px] bg-primary px-4 py-2 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface"
+              >
+                <Download className="size-4 text-champagne" aria-hidden="true" />
+                <span>Export All</span>
+              </button>
+            ) : null}
+          </div>
         </div>
 
-        <div className="text-right">
-          <p className="text-sm font-semibold text-foreground">
-            {completedCount} of {totalCount} completed
-          </p>
-          <p className="text-xs text-muted-foreground">{progressPercent}% done</p>
-        </div>
-      </div>
-
-      <div
-        className="mt-4 h-2 w-full overflow-hidden rounded-full bg-muted"
-        role="progressbar"
-        aria-valuenow={progressPercent}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label="Deliverables completion progress"
-      >
         <div
-          className="h-full bg-primary transition-all duration-200"
-          style={{ width: `${progressPercent}%` }}
-        />
-      </div>
+          className="h-2 w-full overflow-hidden rounded-[6px] border border-outline-soft bg-cream-low"
+          role="progressbar"
+          aria-valuenow={progressPercent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Deliverables completion progress"
+        >
+          <div
+            className="h-full bg-primary transition-all duration-200"
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
+      </section>
 
-      <ul className="mt-6 space-y-3">
-        {deliverables.map((item) => {
-          const isBusy = mutatingIds.has(item.db_id)
-          return (
-            <li
-              key={item.db_id}
-              className={cn(
-                'rounded-lg border p-4 transition-colors',
-                item.completed
-                  ? 'border-emerald-500/30 bg-emerald-500/5'
-                  : 'border-border bg-background',
-              )}
-            >
-              <div className="flex items-start gap-3">
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={item.completed}
-                  aria-label={`Mark ${item.title} as ${item.completed ? 'incomplete' : 'complete'}`}
-                  disabled={isBusy}
-                  onClick={() => {
-                    void onToggleCompleted(item.db_id, !item.completed)
-                  }}
-                  className="mt-0.5 shrink-0 text-primary transition-opacity hover:opacity-80 disabled:opacity-50"
-                >
-                  {isBusy ? (
-                    <Loader2 className="size-5 animate-spin" aria-hidden="true" />
-                  ) : item.completed ? (
-                    <CheckSquare className="size-5 text-emerald-600" aria-hidden="true" />
-                  ) : (
-                    <Square className="size-5 text-muted-foreground" aria-hidden="true" />
-                  )}
-                </button>
-
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs font-medium text-muted-foreground">
-                        {item.id}
+      {/* Deliverable Cards Grid */}
+      {deliverables.length > 0 ? (
+        <section className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {deliverables.map((item) => {
+            const isBusy = mutatingIds.has(item.db_id)
+            return (
+              <article
+                key={item.db_id}
+                className={cn(
+                  'flex h-full flex-col justify-between gap-4 rounded-[14px] border bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)] transition-colors',
+                  item.completed ? 'border-olive/40' : 'border-outline',
+                )}
+              >
+                <div className="flex flex-col gap-3">
+                  <header className="flex items-start justify-between gap-2">
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[11px] font-medium tracking-[0.06em] text-ink-muted uppercase">
+                        {item.category || 'Deliverable'}
                       </span>
                       <h2
                         className={cn(
-                          'text-sm font-semibold text-foreground',
-                          item.completed && 'line-through text-muted-foreground',
+                          'text-[15px] font-medium leading-[22px] text-ink',
+                          item.completed && 'text-ink-muted line-through',
                         )}
                       >
                         {item.title}
                       </h2>
                     </div>
+                    <span className="shrink-0 font-mono text-[12px] font-medium text-ink-muted tabular-nums">
+                      {item.id}
+                    </span>
+                  </header>
 
-                    {item.category ? (
-                      <span className="rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
-                        {item.category}
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  <p className="text-[14px] leading-[20px] text-ink-muted text-pretty">
                     {item.description}
                   </p>
 
                   {item.related_requirement_ids.length > 0 ? (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs text-muted-foreground">Linked:</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {item.related_requirement_ids.map((reqId) => (
                         <span
                           key={reqId}
-                          className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                          className="rounded-[6px] border border-outline bg-ivory-high px-2 py-0.5 font-mono text-[11px] text-ink-muted"
                         >
                           {reqId}
                         </span>
                       ))}
                     </div>
                   ) : null}
-                </div>
-              </div>
-            </li>
-          )
-        })}
 
-        {deliverables.length === 0 ? (
-          <li className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-            No deliverables were generated for this project yet.
-          </li>
-        ) : null}
-      </ul>
-    </section>
+                  <div className="h-1.5 w-full overflow-hidden rounded-[6px] bg-cream-low">
+                    <div
+                      className={cn(
+                        'h-full transition-all duration-200',
+                        item.completed ? 'w-full bg-olive' : 'w-0 bg-champagne',
+                      )}
+                    />
+                  </div>
+                </div>
+
+                <footer className="flex items-center justify-between gap-2 border-t border-outline-soft pt-3">
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[12px] font-medium',
+                      item.completed
+                        ? 'border-olive/30 bg-olive-bg text-olive-fg'
+                        : 'border-champagne/60 bg-champagne-soft text-ink',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'size-1.5 rounded-full',
+                        item.completed ? 'bg-olive' : 'bg-champagne',
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span>{item.completed ? 'Completed' : 'Pending'}</span>
+                  </span>
+
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={item.completed}
+                    aria-label={`Mark ${item.title} as ${
+                      item.completed ? 'incomplete' : 'complete'
+                    }`}
+                    disabled={isBusy}
+                    onClick={() => {
+                      void onToggleCompleted(item.db_id, !item.completed)
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-[8px] border border-outline bg-ivory-high px-3 py-1.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low disabled:opacity-60"
+                  >
+                    {isBusy ? (
+                      <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                    ) : item.completed ? (
+                      <CheckSquare className="size-4 text-olive" aria-hidden="true" />
+                    ) : (
+                      <Square className="size-4 text-ink-muted" aria-hidden="true" />
+                    )}
+                    <span>{item.completed ? 'Done' : 'Complete'}</span>
+                  </button>
+                </footer>
+              </article>
+            )
+          })}
+        </section>
+      ) : (
+        <section className="rounded-[14px] border border-dashed border-outline bg-ivory p-8 text-center text-[14px] text-ink-muted">
+          No deliverables were generated for this project yet.
+        </section>
+      )}
+    </div>
   )
 }

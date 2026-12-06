@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { CheckCircle2, Loader2, RefreshCw } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Check, Loader2, RefreshCw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { ClarificationPriority, PersistedClarificationItem } from '@/types'
 
 interface ClarificationQuestionsViewProps {
   questions: PersistedClarificationItem[]
+  projectTitle: string
   mutatingIds: Set<string>
   isRegeneratingBrief: boolean
   onSaveAnswer: (
@@ -15,24 +15,54 @@ interface ClarificationQuestionsViewProps {
   onRegenerateBrief: () => Promise<void>
 }
 
-const PRIORITY_STYLES: Record<ClarificationPriority, string> = {
-  HIGH: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
-  MEDIUM: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  LOW: 'border-border bg-muted text-muted-foreground',
+type QuestionFilter = 'all' | 'pending' | 'resolved'
+
+const PRIORITY_STYLES: Record<
+  ClarificationPriority,
+  { label: string; badgeClass: string; dotClass: string | null }
+> = {
+  HIGH: {
+    label: 'High Impact',
+    badgeClass: 'border-crimson/30 bg-crimson-bg text-crimson-fg',
+    dotClass: 'bg-crimson',
+  },
+  MEDIUM: {
+    label: 'Medium Impact',
+    badgeClass: 'border-outline bg-ivory-high text-ink-muted',
+    dotClass: null,
+  },
+  LOW: {
+    label: 'Low Impact',
+    badgeClass: 'border-outline bg-ivory-high text-ink-muted',
+    dotClass: null,
+  },
 }
 
 export function ClarificationQuestionsView({
   questions,
+  projectTitle,
   mutatingIds,
   isRegeneratingBrief,
   onSaveAnswer,
   onRegenerateBrief,
 }: ClarificationQuestionsViewProps) {
+  const [filter, setFilter] = useState<QuestionFilter>('all')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [inlineErrors, setInlineErrors] = useState<Record<string, string>>({})
 
   const answeredCount = questions.filter((q) => q.answered).length
+  const pendingCount = questions.length - answeredCount
+
+  const visibleQuestions = questions.filter((q) => {
+    if (filter === 'pending') {
+      return !q.answered
+    }
+    if (filter === 'resolved') {
+      return q.answered
+    }
+    return true
+  })
 
   function getDraftValue(item: PersistedClarificationItem): string {
     if (item.db_id in drafts) {
@@ -71,97 +101,159 @@ export function ClarificationQuestionsView({
   }
 
   return (
-    <section className="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xs sm:p-8">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-5">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+    <div className="flex flex-col gap-6">
+      {/* Header & Filter Tabs */}
+      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-[24px] font-semibold leading-[32px] tracking-[-0.4px] text-ink">
             Clarification Questions
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {answeredCount} of {questions.length} answered · Answers feed into brief regeneration.
+          <p className="text-[14px] text-ink-muted">
+            Resolve scope ambiguities surfaced from {projectTitle}.
           </p>
         </div>
 
-        {questions.length > 0 ? (
-          <Button
-            type="button"
-            size="sm"
-            disabled={isRegeneratingBrief || answeredCount === 0}
-            onClick={() => {
-              void onRegenerateBrief()
-            }}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="flex items-center gap-1.5"
+            role="tablist"
+            aria-label="Filter questions"
           >
-            {isRegeneratingBrief ? (
-              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <RefreshCw className="size-3.5" aria-hidden="true" />
-            )}
-            <span>Regenerate Brief ({answeredCount})</span>
-          </Button>
-        ) : null}
-      </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'all'}
+              onClick={() => setFilter('all')}
+              className={cn(
+                'rounded-[6px] px-3 py-1.5 text-[12px] font-medium tabular-nums transition-colors',
+                filter === 'all'
+                  ? 'bg-primary text-ivory'
+                  : 'border border-outline bg-ivory text-ink-muted hover:text-ink',
+              )}
+            >
+              All ({questions.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'pending'}
+              onClick={() => setFilter('pending')}
+              className={cn(
+                'rounded-[6px] px-3 py-1.5 text-[12px] font-medium tabular-nums transition-colors',
+                filter === 'pending'
+                  ? 'bg-primary text-ivory'
+                  : 'border border-outline bg-ivory text-ink-muted hover:text-ink',
+              )}
+            >
+              Pending ({pendingCount})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'resolved'}
+              onClick={() => setFilter('resolved')}
+              className={cn(
+                'rounded-[6px] px-3 py-1.5 text-[12px] font-medium tabular-nums transition-colors',
+                filter === 'resolved'
+                  ? 'bg-primary text-ivory'
+                  : 'border border-outline bg-ivory text-ink-muted hover:text-ink',
+              )}
+            >
+              Resolved ({answeredCount})
+            </button>
+          </div>
 
-      <ul className="mt-6 space-y-4">
-        {questions.map((item) => {
+          {questions.length > 0 ? (
+            <button
+              type="button"
+              disabled={isRegeneratingBrief || answeredCount === 0}
+              onClick={() => {
+                void onRegenerateBrief()
+              }}
+              className="inline-flex items-center gap-1.5 rounded-[8px] bg-primary px-4 py-2 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface disabled:opacity-50"
+            >
+              {isRegeneratingBrief ? (
+                <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="size-4 text-champagne" aria-hidden="true" />
+              )}
+              <span>Regenerate Brief ({answeredCount})</span>
+            </button>
+          ) : null}
+        </div>
+      </section>
+
+      {/* Questions List */}
+      <section className="flex flex-col gap-4">
+        {visibleQuestions.map((item) => {
           const isBusy = mutatingIds.has(item.db_id)
           const showEditor = !item.answered || editingId === item.db_id
           const draft = getDraftValue(item)
           const inlineError = inlineErrors[item.db_id]
+          const priorityMeta = PRIORITY_STYLES[item.priority]
 
           return (
-            <li
+            <article
               key={item.db_id}
               className={cn(
-                'rounded-lg border p-4',
-                item.answered
-                  ? 'border-emerald-500/30 bg-emerald-500/5'
-                  : 'border-border bg-background',
+                'flex flex-col gap-4 rounded-[14px] border border-outline p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]',
+                item.answered ? 'bg-ivory/75' : 'bg-ivory',
               )}
             >
-              <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs font-medium text-muted-foreground">
+                  <span className="font-mono text-[12px] font-medium text-ink-muted tabular-nums">
                     {item.id}
                   </span>
                   <span
                     className={cn(
-                      'rounded-full border px-2 py-0.5 text-[11px] font-semibold',
-                      PRIORITY_STYLES[item.priority],
+                      'inline-flex items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[12px] font-medium',
+                      priorityMeta.badgeClass,
                     )}
                   >
-                    {item.priority}
+                    {priorityMeta.dotClass ? (
+                      <span
+                        className={cn('size-1.5 rounded-full', priorityMeta.dotClass)}
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    <span>{priorityMeta.label}</span>
                   </span>
-                  {item.answered ? (
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                      <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                      Answered
+                  {item.related_requirement_ids.map((reqId) => (
+                    <span
+                      key={reqId}
+                      className="rounded-[6px] border border-outline bg-ivory-high px-2 py-0.5 font-mono text-[11px] text-ink-muted"
+                    >
+                      {reqId}
                     </span>
-                  ) : null}
+                  ))}
                 </div>
 
-                {item.related_requirement_ids.length > 0 ? (
-                  <div className="flex flex-wrap gap-1">
-                    {item.related_requirement_ids.map((reqId) => (
-                      <span
-                        key={reqId}
-                        className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
-                      >
-                        {reqId}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
+                {item.answered ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-olive/30 bg-olive-bg px-2.5 py-1 text-[12px] font-medium text-olive-fg">
+                    <span className="size-1.5 rounded-full bg-olive" aria-hidden="true" />
+                    <span>Resolved</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-terracotta/30 bg-terracotta-bg px-2.5 py-1 text-[12px] font-medium text-terracotta-fg">
+                    <span className="size-1.5 rounded-full bg-terracotta" aria-hidden="true" />
+                    <span>Pending Client Answer</span>
+                  </span>
+                )}
               </div>
 
-              <h2 className="mt-2.5 text-sm font-semibold text-foreground">
+              <h2 className="text-[15px] font-medium leading-[22px] text-ink text-balance">
                 {item.question}
               </h2>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                Why it matters: {item.reason}
-              </p>
+
+              <div className="rounded-[8px] border border-outline-soft bg-ivory-high px-4 py-2.5">
+                <p className="text-[13px] italic text-ink-muted">
+                  Why it matters: {item.reason}
+                </p>
+              </div>
 
               {showEditor ? (
-                <div className="mt-3.5 space-y-2">
+                <div className="flex flex-col gap-2.5">
                   <textarea
                     rows={2}
                     maxLength={2000}
@@ -173,50 +265,52 @@ export function ClarificationQuestionsView({
                         [item.db_id]: e.target.value,
                       }))
                     }
-                    placeholder="Record client confirmation or decision..."
+                    placeholder="Record client response or internal decision..."
                     aria-label={`Answer for ${item.id}`}
-                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
+                    className="w-full rounded-[8px] border border-outline bg-ivory px-4 py-2.5 text-[14px] text-ink placeholder:text-ink-muted/70 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
                   />
                   {inlineError ? (
-                    <p role="alert" className="text-xs text-destructive">
+                    <p role="alert" className="text-[12px] font-medium text-crimson">
                       {inlineError}
                     </p>
                   ) : null}
-                  <div className="flex flex-wrap gap-2">
-                    <Button
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {item.answered ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setEditingId(null)}
+                        className="rounded-[8px] border border-outline bg-ivory px-3.5 py-1.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low"
+                      >
+                        Cancel
+                      </button>
+                    ) : null}
+                    <button
                       type="button"
-                      size="xs"
                       disabled={isBusy}
                       onClick={() => {
                         void handleSave(item)
                       }}
+                      className="inline-flex items-center gap-1.5 rounded-[8px] bg-primary px-4 py-1.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface disabled:opacity-60"
                     >
                       {isBusy ? (
-                        <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                      ) : null}
-                      <span>Save Answer</span>
-                    </Button>
-                    {item.answered ? (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        disabled={isBusy}
-                        onClick={() => setEditingId(null)}
-                      >
-                        Cancel
-                      </Button>
-                    ) : null}
+                        <Loader2
+                          className="size-4 animate-spin text-champagne"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Check className="size-4 text-champagne" aria-hidden="true" />
+                      )}
+                      <span>Resolve Question</span>
+                    </button>
                   </div>
                 </div>
               ) : (
-                <div className="mt-3.5 rounded-md border border-border bg-card p-3">
-                  <p className="text-sm text-foreground">{item.answer}</p>
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    <Button
+                <div className="flex flex-col gap-2.5 rounded-[8px] border border-outline-soft bg-ivory-high p-4">
+                  <p className="text-[14px] text-ink">{item.answer}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
                       type="button"
-                      size="xs"
-                      variant="outline"
                       disabled={isBusy}
                       onClick={() => {
                         setDrafts((prev) => ({
@@ -225,33 +319,35 @@ export function ClarificationQuestionsView({
                         }))
                         setEditingId(item.db_id)
                       }}
+                      className="rounded-[6px] border border-outline bg-ivory px-2.5 py-1 text-[12px] font-medium text-ink transition-colors hover:bg-cream-low"
                     >
                       Edit
-                    </Button>
-                    <Button
+                    </button>
+                    <button
                       type="button"
-                      size="xs"
-                      variant="ghost"
                       disabled={isBusy}
                       onClick={() => {
                         void handleClear(item)
                       }}
+                      className="rounded-[6px] px-2.5 py-1 text-[12px] font-medium text-ink-muted transition-colors hover:bg-cream-low hover:text-ink"
                     >
                       Clear Answer
-                    </Button>
+                    </button>
                   </div>
                 </div>
               )}
-            </li>
+            </article>
           )
         })}
 
-        {questions.length === 0 ? (
-          <li className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-            All requirements in this analysis are already confirmed—no follow-up questions needed.
-          </li>
+        {visibleQuestions.length === 0 ? (
+          <div className="rounded-[14px] border border-dashed border-outline bg-ivory p-8 text-center text-[14px] text-ink-muted">
+            {questions.length === 0
+              ? 'All requirements in this analysis are already confirmed—no follow-up questions needed.'
+              : 'No clarification questions match this filter.'}
+          </div>
         ) : null}
-      </ul>
-    </section>
+      </section>
+    </div>
   )
 }

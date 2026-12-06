@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Loader2, Sparkles } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Loader2, Sparkles, Zap } from 'lucide-react'
 
 interface RequestInputViewProps {
   initialText?: string
@@ -71,111 +70,120 @@ export function RequestInputView({
   return (
     <section
       aria-labelledby="request-input-heading"
-      className="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xs sm:p-8"
+      className="flex flex-col gap-6 rounded-[14px] border border-outline bg-ivory/90 p-6 shadow-[0_4px_24px_rgba(23,23,23,0.05)] backdrop-blur-md lg:p-8"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+        <div className="flex max-w-prose flex-col gap-1">
           <h1
             id="request-input-heading"
-            className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl"
+            className="text-[24px] font-semibold leading-[32px] tracking-[-0.4px] text-ink text-balance"
           >
             Client Request Input
           </h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
+          <p className="text-[14px] leading-[20px] text-ink-muted text-pretty">
             Paste an unstructured email, meeting note, or client message to extract requirements,
             surface gaps, and build an actionable project brief.
           </p>
         </div>
 
-        <Button
+        <button
           type="button"
-          variant="outline"
-          size="sm"
           disabled={isGenerating}
           onClick={handleLoadSample}
+          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-[8px] border border-outline bg-ivory-high px-4 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60"
         >
-          Load sample request
-        </Button>
+          <Zap className="size-4 text-terracotta" aria-hidden="true" />
+          <span>Load sample request</span>
+        </button>
       </div>
 
-      <form
-        onSubmit={handleFormSubmit}
-        className="mt-6 space-y-5"
-      >
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="client-request-text" className="text-sm font-medium text-foreground">
-              Original Client Request <span className="text-destructive">*</span>
-            </label>
-            <span className="text-xs text-muted-foreground">
+      <form onSubmit={handleFormSubmit} className="flex flex-col gap-6">
+        <label className="flex flex-col gap-2">
+          <span className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-ink">
+              Original Client Request <span className="text-crimson">*</span>
+            </span>
+            <span className="font-mono text-[12px] font-medium text-ink-muted tabular-nums">
               {originalText.length.toLocaleString()} / 20,000
             </span>
-          </div>
+          </span>
           <textarea
             id="client-request-text"
-            rows={7}
+            rows={9}
+            maxLength={20000}
             value={originalText}
             onChange={(e) => setOriginalText(e.target.value)}
             disabled={isGenerating}
             placeholder="Paste raw client emails, chat threads, or discovery call notes..."
-            className="w-full rounded-lg border border-input bg-background px-3.5 py-2.5 text-sm leading-relaxed text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:opacity-60"
+            className="w-full resize-y rounded-[8px] border border-outline bg-ivory p-4 text-[14px] leading-[20px] text-ink placeholder:text-ink-muted/70 transition-colors focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
           />
-        </div>
+        </label>
 
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="project-context-input" className="text-sm font-medium text-foreground">
+        <label className="flex flex-col gap-2">
+          <span className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-ink">
               Project Context (optional)
-            </label>
-            <span className="text-xs text-muted-foreground">
+            </span>
+            <span className="font-mono text-[12px] font-medium text-ink-muted tabular-nums">
               {projectContext.length.toLocaleString()} / 5,000
             </span>
-          </div>
+          </span>
           <input
             id="project-context-input"
             type="text"
+            maxLength={5000}
             value={projectContext}
             onChange={(e) => setProjectContext(e.target.value)}
             disabled={isGenerating}
             placeholder="e.g. B2B SaaS web app, regulated healthcare portal, existing Shopify store"
-            className="w-full rounded-lg border border-input bg-background px-3.5 py-2 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:opacity-60"
+            className="w-full rounded-[8px] border border-outline bg-ivory px-4 py-2.5 text-[14px] leading-[20px] text-ink placeholder:text-ink-muted/70 transition-colors focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
           />
-        </div>
+        </label>
 
         {validationError ? (
-          <p role="alert" className="text-sm font-medium text-destructive">
+          <p role="alert" className="text-[13px] font-medium text-crimson">
             {validationError}
           </p>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-3 pt-1">
-          <Button type="submit" disabled={isGenerating}>
-            {isGenerating ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <Sparkles className="size-4" aria-hidden="true" />
-            )}
-            <span>
-              {isGenerating
-                ? 'Analyzing & generating...'
-                : activeProjectId
-                  ? 'Analyze as New Project'
-                  : 'Analyze & Generate Plan'}
-            </span>
-          </Button>
+        <div className="flex flex-col justify-between gap-4 border-t border-outline-soft pt-4 sm:flex-row sm:items-center">
+          <span className="text-[13px] text-ink-muted">
+            Extracts requirements, deliverables, and open questions automatically.
+          </span>
 
-          {activeProjectId && onRegenerateExisting ? (
-            <Button
-              type="button"
-              variant="outline"
+          <div className="flex flex-wrap items-center gap-2.5">
+            {activeProjectId && onRegenerateExisting ? (
+              <button
+                type="button"
+                disabled={isGenerating}
+                onClick={() => {
+                  void submitRequest(true)
+                }}
+                className="inline-flex items-center justify-center rounded-[8px] border border-outline bg-ivory px-4 py-2.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low disabled:opacity-60"
+              >
+                Update Current Project
+              </button>
+            ) : null}
+
+            <button
+              type="submit"
               disabled={isGenerating}
-              onClick={() => {
-                void submitRequest(true)
-              }}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-[8px] bg-primary px-6 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60"
             >
-              Update Current Project
-            </Button>
-          ) : null}
+              {isGenerating ? (
+                <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />
+              ) : (
+                <Sparkles className="size-4 text-champagne" aria-hidden="true" />
+              )}
+              <span>
+                {isGenerating
+                  ? 'Analyzing & generating...'
+                  : activeProjectId
+                    ? 'Analyze as New Project'
+                    : 'Analyze & Generate Plan'}
+              </span>
+            </button>
+          </div>
         </div>
       </form>
     </section>

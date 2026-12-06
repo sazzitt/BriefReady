@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Loader2, LogIn, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { BrandMark } from '@/components/shared/BrandMark'
 import { useAuth } from '@/hooks/useAuth'
 
 interface AuthModalProps {
@@ -54,44 +54,46 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/30 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-primary/40 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-dialog-title"
     >
-      <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-card-foreground shadow-lg">
+      <div className="w-full max-w-md rounded-[14px] border border-outline bg-ivory p-6 text-ink shadow-[0_8px_32px_rgba(23,23,23,0.12)]">
         <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 id="auth-dialog-title" className="text-lg font-semibold text-foreground">
-              {mode === 'signin' ? 'Sign in to BriefReady' : 'Create your account'}
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Sync projects across sessions and claim anonymous drafts.
-            </p>
+          <div className="flex items-center gap-3">
+            <BrandMark size="sm" />
+            <div>
+              <h2 id="auth-dialog-title" className="text-[18px] font-semibold text-ink">
+                {mode === 'signin' ? 'Sign in to BriefReady' : 'Create your account'}
+              </h2>
+              <p className="mt-0.5 text-[12px] text-ink-muted">
+                Sync projects across sessions and claim anonymous drafts.
+              </p>
+            </div>
           </div>
-          <Button
+          <button
             type="button"
-            variant="ghost"
-            size="icon-sm"
             onClick={onClose}
             aria-label="Close sign in dialog"
+            className="inline-flex size-8 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-cream-low hover:text-ink"
           >
             <X className="size-4" aria-hidden="true" />
-          </Button>
+          </button>
         </div>
 
         {!isConfigured ? (
-          <div className="mt-4 rounded-lg border border-border bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
+          <div className="mt-4 rounded-[8px] border border-outline bg-ivory-high p-3.5 text-[12px] leading-relaxed text-ink-muted">
             Supabase authentication is not configured for this frontend build. Set{' '}
-            <code className="font-mono text-foreground">VITE_SUPABASE_URL</code> and{' '}
-            <code className="font-mono text-foreground">VITE_SUPABASE_ANON_KEY</code>{' '}
+            <code className="font-mono text-ink">VITE_SUPABASE_URL</code> and{' '}
+            <code className="font-mono text-ink">VITE_SUPABASE_ANON_KEY</code>{' '}
             to enable user sign-in. You can continue working using anonymous project tokens.
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
+          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
             {mode === 'signup' ? (
               <div className="space-y-1.5">
-                <label htmlFor="auth-full-name" className="block text-xs font-medium text-foreground">
+                <label htmlFor="auth-full-name" className="block text-[13px] font-medium text-ink">
                   Full name (optional)
                 </label>
                 <input
@@ -101,13 +103,13 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                   onChange={(e) => setFullName(e.target.value)}
                   maxLength={200}
                   placeholder="Alex Rivera"
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
+                  className="w-full rounded-[8px] border border-outline bg-ivory px-3 py-2 text-[14px] text-ink outline-none placeholder:text-ink-muted/70 focus:border-primary focus:ring-1 focus:ring-primary"
                 />
               </div>
             ) : null}
 
             <div className="space-y-1.5">
-              <label htmlFor="auth-email" className="block text-xs font-medium text-foreground">
+              <label htmlFor="auth-email" className="block text-[13px] font-medium text-ink">
                 Email address
               </label>
               <input
@@ -117,12 +119,12 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@agency.com"
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
+                className="w-full rounded-[8px] border border-outline bg-ivory px-3 py-2 text-[14px] text-ink outline-none placeholder:text-ink-muted/70 focus:border-primary focus:ring-1 focus:ring-primary"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="auth-password" className="block text-xs font-medium text-foreground">
+              <label htmlFor="auth-password" className="block text-[13px] font-medium text-ink">
                 Password
               </label>
               <input
@@ -133,37 +135,47 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Minimum 6 characters"
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
+                className="w-full rounded-[8px] border border-outline bg-ivory px-3 py-2 text-[14px] text-ink outline-none placeholder:text-ink-muted/70 focus:border-primary focus:ring-1 focus:ring-primary"
               />
             </div>
 
             {error ? (
-              <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <p
+                role="alert"
+                className="rounded-[8px] border border-crimson/30 bg-crimson-bg px-3 py-2 text-[12px] text-crimson-fg"
+              >
                 {error}
               </p>
             ) : null}
 
             {infoMessage ? (
-              <p role="status" className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-900 dark:text-emerald-200">
+              <p
+                role="status"
+                className="rounded-[8px] border border-olive/30 bg-olive-bg px-3 py-2 text-[12px] text-olive-fg"
+              >
                 {infoMessage}
               </p>
             ) : null}
 
-            <Button type="submit" disabled={submitting} className="w-full">
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-[8px] bg-primary px-4 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface disabled:opacity-60"
+            >
               {submitting ? (
-                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />
               ) : (
-                <LogIn className="size-4" aria-hidden="true" />
+                <LogIn className="size-4 text-champagne" aria-hidden="true" />
               )}
               <span>{mode === 'signin' ? 'Sign In' : 'Create Account'}</span>
-            </Button>
+            </button>
 
-            <div className="pt-1 text-center text-xs text-muted-foreground">
+            <div className="pt-1 text-center text-[12px] text-ink-muted">
               {mode === 'signin' ? (
                 <button
                   type="button"
                   onClick={() => handleModeSwitch('signup')}
-                  className="font-medium text-foreground underline underline-offset-4"
+                  className="font-medium text-ink underline underline-offset-4 hover:text-primary"
                 >
                   Need an account? Sign up
                 </button>
@@ -171,7 +183,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 <button
                   type="button"
                   onClick={() => handleModeSwitch('signin')}
-                  className="font-medium text-foreground underline underline-offset-4"
+                  className="font-medium text-ink underline underline-offset-4 hover:text-primary"
                 >
                   Already have an account? Sign in
                 </button>

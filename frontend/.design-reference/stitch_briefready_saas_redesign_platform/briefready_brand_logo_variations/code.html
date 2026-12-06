@@ -1,0 +1,174 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BriefReady — Brand Logo Variations</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#171717',
+        'on-primary': '#FFFDF8',
+        'primary-container': '#EAE4D8',
+        'on-primary-container': '#20201E',
+        'secondary': '#C5AE83',
+        'on-secondary': '#171717',
+        'secondary-container': '#F4EFE4',
+        'on-secondary-container': '#20201E',
+        'surface': '#F3EFE5',
+        'on-surface': '#20201E',
+        'surface-container-low': '#EAE4D8',
+        'surface-container': '#FFFDF8',
+        'surface-container-high': '#F9F6EE',
+        'on-surface-variant': '#6F6D66',
+        'outline': '#DED8CC',
+        'outline-variant': '#E8E2D6',
+        'sidebar': '#171717',
+        'sidebar-surface': '#252525',
+        'on-sidebar': '#F3EFE5',
+        'on-sidebar-variant': '#A8A298',
+        'success': '#78816B',
+        'on-success': '#151414',
+        'success-container': '#EAEFE4',
+        'on-success-container': '#373E2E',
+        'warning': '#A66F52',
+        'on-warning': '#121111',
+        'warning-container': '#F5EAE3',
+        'on-warning-container': '#5A331F',
+        'error': '#9B3B2E',
+        'on-error': '#FFFDF8',
+        'error-container': '#F6E7E4',
+        'on-error-container': '#5B1E16',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '14px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.75px', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.4px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '500' }],
+        'body-lg': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-surface text-on-surface font-body p-lg">
+  <div class="rounded-lg bg-surface-container border border-outline p-lg flex flex-col gap-lg">
+    <div class="flex flex-col gap-xs">
+      <h1 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">BriefReady Brand Identity</h1>
+      <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">Geometric &#34;B&#34; monogram integrating a structured document line and completed checkmark in Warm Ivory (#F3EFE5) and Champagne Gold (#C5AE83).</p>
+    </div>
+
+    <!-- Primary Logo on Deep Black (#171717) & Warm Cream (#F3EFE5) -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-md">
+      <div class="rounded-DEFAULT bg-sidebar border border-sidebar-surface p-lg flex flex-col gap-md">
+        <span class="font-label text-label-sm text-on-sidebar-variant uppercase tracking-wider" data-design-text-token="label-sm">Primary Logo (Dark Sidebar)</span>
+        <div class="flex items-center gap-sm py-sm">
+          <div class="w-10 h-10 rounded-sm bg-sidebar-surface border border-secondary/40 flex items-center justify-center shrink-0">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <path d="M5.5 4H12.5C14.7091 4 16.5 5.79086 16.5 8C16.5 10.2091 14.7091 12 12.5 12H5.5M5.5 12H13.5C15.9853 12 18 14.0147 18 16.5C18 18.9853 15.9853 21 13.5 21H5.5V4Z" stroke="#F3EFE5" stroke-width="1.75" stroke-linejoin="round"></path>
+              <path d="M9.5 8H12.5" stroke="#C5AE83" stroke-width="1.75" stroke-linecap="round"></path>
+              <path d="M9.5 16.5L11.5 18.5L15.2 14.6" stroke="#C5AE83" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </div>
+          <span class="font-headline text-headline-lg text-on-sidebar tracking-tight" data-design-text-token="headline-lg">BriefReady</span>
+        </div>
+      </div>
+
+      <div class="rounded-DEFAULT bg-surface border border-outline p-lg flex flex-col gap-md">
+        <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider" data-design-text-token="label-sm">Primary Logo (Warm Cream)</span>
+        <div class="flex items-center gap-sm py-sm">
+          <div class="w-10 h-10 rounded-sm bg-primary border border-primary flex items-center justify-center shrink-0">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <path d="M5.5 4H12.5C14.7091 4 16.5 5.79086 16.5 8C16.5 10.2091 14.7091 12 12.5 12H5.5M5.5 12H13.5C15.9853 12 18 14.0147 18 16.5C18 18.9853 15.9853 21 13.5 21H5.5V4Z" stroke="#F3EFE5" stroke-width="1.75" stroke-linejoin="round"></path>
+              <path d="M9.5 8H12.5" stroke="#C5AE83" stroke-width="1.75" stroke-linecap="round"></path>
+              <path d="M9.5 16.5L11.5 18.5L15.2 14.6" stroke="#C5AE83" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </div>
+          <span class="font-headline text-headline-lg text-on-surface tracking-tight" data-design-text-token="headline-lg">BriefReady</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Compact Symbol & Favicon -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-md">
+      <div class="rounded-DEFAULT bg-sidebar border border-sidebar-surface p-lg flex items-center justify-between gap-md">
+        <div class="flex flex-col gap-xs">
+          <span class="font-label text-label-sm text-on-sidebar-variant uppercase tracking-wider" data-design-text-token="label-sm">Compact Sidebar Icon</span>
+          <span class="font-body text-body-md text-on-sidebar" data-design-text-token="body-md">32 × 32 px</span>
+        </div>
+        <div class="w-8 h-8 rounded-sm bg-sidebar-surface border border-secondary/40 flex items-center justify-center shrink-0">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M5.5 4H12.5C14.7091 4 16.5 5.79086 16.5 8C16.5 10.2091 14.7091 12 12.5 12H5.5M5.5 12H13.5C15.9853 12 18 14.0147 18 16.5C18 18.9853 15.9853 21 13.5 21H5.5V4Z" stroke="#F3EFE5" stroke-width="1.75" stroke-linejoin="round"></path>
+            <path d="M9.5 8H12.5" stroke="#C5AE83" stroke-width="1.75" stroke-linecap="round"></path>
+            <path d="M9.5 16.5L11.5 18.5L15.2 14.6" stroke="#C5AE83" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+        </div>
+      </div>
+
+      <div class="rounded-DEFAULT bg-surface-container-high border border-outline p-lg flex items-center justify-between gap-md">
+        <div class="flex flex-col gap-xs">
+          <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider" data-design-text-token="label-sm">Favicon</span>
+          <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">16 × 16 px</span>
+        </div>
+        <div class="w-4 h-4 rounded-[3px] bg-primary flex items-center justify-center shrink-0">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M6 4.5H13C15.2091 4.5 17 6.29086 17 8.5C17 10.7091 15.2091 12.5 13 12.5H6M6 12.5H14C16.2091 12.5 18 14.2909 18 16.5C18 18.7091 16.2091 20.5 14 20.5H6V4.5Z" stroke="#F3EFE5" stroke-width="2.4" stroke-linejoin="round"></path>
+            <path d="M9.5 16.5L11.5 18.5L15.2 14.6" stroke="#C5AE83" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+</body></html>

@@ -1,187 +1,429 @@
 import { useState } from 'react'
-import { AlertTriangle, CheckCircle2, HelpCircle, Quote } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import {
+  CheckCircle2,
+  FileText,
+  HelpCircle,
+  ListChecks,
+  Quote,
+  RefreshCw,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
-import type { AnalysisResponse, RequirementStatus } from '@/types'
+import type { WorkspaceMetrics } from '@/lib/workspace-helpers'
+import type { ProjectSummary, ProjectWorkspace, RequirementStatus } from '@/types'
 
 interface ResultsDashboardViewProps {
-  analysis: AnalysisResponse
-  modelName?: string
-  version?: number
-  onNavigateToClarifications?: () => void
-  onNavigateToBrief?: () => void
+  workspace: ProjectWorkspace
+  metrics: WorkspaceMetrics
+  projects: ProjectSummary[]
+  searchQuery?: string
+  onSelectProject: (projectId: string) => void
+  onNewProject: () => void
+  onNavigateToClarifications: () => void
+  onNavigateToBrief: () => void
+  onNavigateToRequest: () => void
 }
 
 type StatusFilter = 'ALL' | RequirementStatus
 
 const STATUS_BADGE_MAP: Record<
   RequirementStatus,
-  { label: string; badgeClass: string; icon: typeof CheckCircle2 }
+  { label: string; dotClass: string; badgeClass: string }
 > = {
   CONFIRMED: {
     label: 'Confirmed',
-    badgeClass: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-    icon: CheckCircle2,
+    dotClass: 'bg-olive',
+    badgeClass: 'border-olive/30 bg-olive-bg text-olive-fg',
   },
   UNCLEAR: {
     label: 'Unclear',
-    badgeClass: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-    icon: AlertTriangle,
+    dotClass: 'bg-terracotta',
+    badgeClass: 'border-terracotta/30 bg-terracotta-bg text-terracotta-fg',
   },
   MISSING: {
     label: 'Missing',
-    badgeClass: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
-    icon: HelpCircle,
+    dotClass: 'bg-crimson',
+    badgeClass: 'border-crimson/30 bg-crimson-bg text-crimson-fg',
   },
 }
 
+function getProjectDotClass(status: ProjectSummary['status']): string {
+  switch (status) {
+    case 'BRIEF_READY':
+      return 'bg-olive'
+    case 'IN_CLARIFICATION':
+      return 'bg-terracotta'
+    default:
+      return 'bg-champagne'
+  }
+}
+
 export function ResultsDashboardView({
-  analysis,
-  modelName,
-  version,
+  workspace,
+  metrics,
+  projects,
+  searchQuery = '',
+  onSelectProject,
+  onNewProject,
   onNavigateToClarifications,
   onNavigateToBrief,
+  onNavigateToRequest,
 }: ResultsDashboardViewProps) {
   const [filter, setFilter] = useState<StatusFilter>('ALL')
 
-  const filteredRequirements =
-    filter === 'ALL'
-      ? analysis.requirements
-      : analysis.requirements.filter((req) => req.status === filter)
+  const run = workspace.current_analysis_run
+  if (!run) {
+    return null
+  }
+  const analysis = run.analysis
+
+  const trimmedQuery = searchQuery.trim().toLowerCase()
+  const filteredRequirements = analysis.requirements.filter((req) => {
+    const matchesStatus = filter === 'ALL' || req.status === filter
+    if (!matchesStatus) {
+      return false
+    }
+    if (!trimmedQuery) {
+      return true
+    }
+    return (
+      req.id.toLowerCase().includes(trimmedQuery) ||
+      req.title.toLowerCase().includes(trimmedQuery) ||
+      req.description.toLowerCase().includes(trimmedQuery)
+    )
+  })
+
+  const clarityPct =
+    analysis.total_requirements > 0
+      ? Math.round((analysis.confirmed_count / analysis.total_requirements) * 100)
+      : 0
+  const deliverablesPct =
+    metrics.totalDeliverablesCount > 0
+      ? Math.round(
+          (metrics.completedDeliverablesCount / metrics.totalDeliverablesCount) * 100,
+        )
+      : 0
+  const highImpactOpen = workspace.clarifications.filter(
+    (c) => !c.answered && c.priority === 'HIGH',
+  ).length
 
   return (
-    <div className="space-y-6">
-      <section className="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xs">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-              Requirements Classification
+    <div className="flex flex-col gap-6">
+      {/* Project Overview Header */}
+      <section className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-[24px] font-semibold leading-[32px] tracking-[-0.4px] text-ink text-balance">
+              {workspace.project.title}
             </h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {version ? `Analysis run v${version}` : 'Extracted requirement breakdown'}
-              {modelName ? ` · ${modelName}` : ''}
-            </p>
+            <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-champagne/60 bg-champagne-soft px-2.5 py-1 text-[12px] font-medium text-ink">
+              Analysis Active
+            </span>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {onNavigateToClarifications &&
-            analysis.unclear_count + analysis.missing_count > 0 ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onNavigateToClarifications}
-              >
-                Resolve Clarifications ({analysis.unclear_count + analysis.missing_count})
-              </Button>
-            ) : null}
-            {onNavigateToBrief ? (
-              <Button type="button" size="sm" onClick={onNavigateToBrief}>
-                View Project Brief
-              </Button>
-            ) : null}
-          </div>
+          <p className="text-[14px] text-ink-muted text-pretty">
+            Analysis run v{run.version} · {run.model_name}
+            {workspace.project.project_context
+              ? ` · ${workspace.project.project_context}`
+              : ''}
+          </p>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-lg border border-border bg-muted/40 p-3.5">
-            <p className="text-xs font-medium text-muted-foreground">Total</p>
-            <p className="mt-1 text-2xl font-semibold text-foreground">
-              {analysis.total_requirements}
-            </p>
-          </div>
-          <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3.5">
-            <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
-              Confirmed
-            </p>
-            <p className="mt-1 text-2xl font-semibold text-foreground">
-              {analysis.confirmed_count}
-            </p>
-          </div>
-          <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3.5">
-            <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
-              Unclear
-            </p>
-            <p className="mt-1 text-2xl font-semibold text-foreground">
-              {analysis.unclear_count}
-            </p>
-          </div>
-          <div className="rounded-lg border border-rose-500/20 bg-rose-500/5 p-3.5">
-            <p className="text-xs font-medium text-rose-700 dark:text-rose-300">
-              Missing
-            </p>
-            <p className="mt-1 text-2xl font-semibold text-foreground">
-              {analysis.missing_count}
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {metrics.openClarificationsCount > 0 ? (
+            <button
+              type="button"
+              onClick={onNavigateToClarifications}
+              className="inline-flex items-center gap-2 rounded-[8px] border border-terracotta/40 bg-terracotta-bg px-4 py-2 text-[13px] font-medium text-terracotta-fg transition-colors hover:bg-terracotta/20"
+            >
+              <span>Resolve Clarifications ({metrics.openClarificationsCount})</span>
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={onNavigateToBrief}
+            className="inline-flex items-center gap-2 rounded-[8px] border border-outline bg-ivory px-4 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low"
+          >
+            <FileText className="size-4" aria-hidden="true" />
+            <span>Open Brief</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onNavigateToRequest}
+            className="inline-flex items-center gap-2 rounded-[8px] bg-primary px-4 py-2 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface"
+          >
+            <RefreshCw className="size-4 text-champagne" aria-hidden="true" />
+            <span>Re-analyze Request</span>
+          </button>
         </div>
       </section>
 
-      <section className="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-foreground">Extracted Requirements</h2>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter requirements by status">
-            {(['ALL', 'CONFIRMED', 'UNCLEAR', 'MISSING'] as const).map((key) => (
-              <Button
-                key={key}
-                type="button"
-                size="xs"
-                variant={filter === key ? 'default' : 'outline'}
-                onClick={() => setFilter(key)}
-              >
-                {key === 'ALL' ? 'All' : STATUS_BADGE_MAP[key].label}
-              </Button>
-            ))}
+      {/* Statistics Cards */}
+      <section
+        aria-label="Project metrics"
+        className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4"
+      >
+        <article className="flex h-full flex-col justify-between gap-2 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-ink-muted">
+              Extracted Requirements
+            </span>
+            <ListChecks className="size-[18px] text-ink" aria-hidden="true" />
           </div>
-        </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[24px] font-semibold leading-[32px] text-ink tabular-nums">
+              {analysis.total_requirements}
+            </span>
+            <span className="text-[12px] font-medium text-olive-fg tabular-nums">
+              {analysis.confirmed_count} confirmed
+            </span>
+          </div>
+        </article>
 
-        <ul className="mt-4 space-y-3">
-          {filteredRequirements.map((req) => {
-            const meta = STATUS_BADGE_MAP[req.status]
-            const Icon = meta.icon
-            return (
-              <li
-                key={req.id}
-                className="rounded-lg border border-border bg-background p-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs font-medium text-muted-foreground">
-                      {req.id}
-                    </span>
-                    <h3 className="text-sm font-semibold text-foreground">{req.title}</h3>
+        <article className="flex h-full flex-col justify-between gap-2 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-ink-muted">
+              Brief Clarity Score
+            </span>
+            <CheckCircle2 className="size-[18px] text-olive-fg" aria-hidden="true" />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[24px] font-semibold leading-[32px] text-ink tabular-nums">
+              {clarityPct}%
+            </span>
+            <span className="text-[12px] font-medium text-ink-muted tabular-nums">
+              {analysis.unclear_count} unclear · {analysis.missing_count} missing
+            </span>
+          </div>
+        </article>
+
+        <article className="flex h-full flex-col justify-between gap-2 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-ink-muted">
+              Deliverables Mapped
+            </span>
+            <CheckCircle2 className="size-[18px] text-ink" aria-hidden="true" />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[24px] font-semibold leading-[32px] text-ink tabular-nums">
+              {metrics.totalDeliverablesCount}
+            </span>
+            <span className="text-[12px] font-medium text-ink-muted tabular-nums">
+              {deliverablesPct}% complete
+            </span>
+          </div>
+        </article>
+
+        <article className="flex h-full flex-col justify-between gap-2 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-ink-muted">
+              Open Clarifications
+            </span>
+            <HelpCircle className="size-[18px] text-terracotta-fg" aria-hidden="true" />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[24px] font-semibold leading-[32px] text-ink tabular-nums">
+              {metrics.openClarificationsCount}
+            </span>
+            <span className="text-[12px] font-medium text-terracotta-fg tabular-nums">
+              {highImpactOpen} high impact
+            </span>
+          </div>
+        </article>
+      </section>
+
+      {/* Main Grid: Extracted Requirements (8 cols) + Recent Projects & Status (4 cols) */}
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+        <section className="flex flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)] lg:col-span-8">
+          <div className="flex flex-col justify-between gap-3 border-b border-outline-soft pb-4 xl:flex-row xl:items-center">
+            <div className="min-w-0">
+              <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
+                Extracted Requirements
+              </h2>
+              <p className="text-[14px] text-ink-muted">
+                Classified specifications with source evidence and clarification status.
+              </p>
+            </div>
+
+            <div
+              className="flex shrink-0 flex-wrap items-center gap-1.5"
+              role="tablist"
+              aria-label="Filter requirements by status"
+            >
+              {(['ALL', 'CONFIRMED', 'UNCLEAR', 'MISSING'] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === key}
+                  onClick={() => setFilter(key)}
+                  className={cn(
+                    'rounded-[6px] px-3 py-1.5 text-[12px] font-medium transition-colors',
+                    filter === key
+                      ? 'bg-primary text-ivory'
+                      : 'border border-outline bg-ivory-high text-ink-muted hover:text-ink',
+                  )}
+                >
+                  {key === 'ALL' ? 'All' : STATUS_BADGE_MAP[key].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <ul className="flex flex-col gap-2.5">
+            {filteredRequirements.map((req) => {
+              const meta = STATUS_BADGE_MAP[req.status]
+              return (
+                <li
+                  key={req.id}
+                  className="flex flex-col gap-3 rounded-[8px] border border-outline bg-ivory-high p-4 transition-colors hover:border-champagne"
+                >
+                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[12px] font-medium text-ink-muted tabular-nums">
+                          {req.id}
+                        </span>
+                        <h3 className="text-[15px] font-medium tracking-[-0.1px] text-ink">
+                          {req.title}
+                        </h3>
+                      </div>
+                      <p className="text-[14px] leading-[20px] text-ink-muted">
+                        {req.description}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[12px] font-medium',
+                          meta.badgeClass,
+                        )}
+                      >
+                        <span
+                          className={cn('size-1.5 rounded-full', meta.dotClass)}
+                          aria-hidden="true"
+                        />
+                        <span>{meta.label}</span>
+                      </span>
+                    </div>
                   </div>
 
+                  {req.source_text ? (
+                    <div className="flex items-start gap-2 rounded-[6px] border border-outline-soft bg-ivory px-3 py-2 text-[12px] text-ink-muted">
+                      <Quote className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                      <span className="italic">"{req.source_text}"</span>
+                    </div>
+                  ) : null}
+                </li>
+              )
+            })}
+
+            {filteredRequirements.length === 0 ? (
+              <li className="rounded-[8px] border border-dashed border-outline p-6 text-center text-[14px] text-ink-muted">
+                No requirements match the active filter.
+              </li>
+            ) : null}
+          </ul>
+        </section>
+
+        {/* Right Column: Recent Projects & Activity Summary */}
+        <div className="flex flex-col gap-6 lg:col-span-4">
+          <section className="flex flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
+                Recent Projects
+              </h2>
+              <button
+                type="button"
+                onClick={onNewProject}
+                className="text-[12px] font-medium text-ink hover:underline"
+              >
+                New +
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {projects.slice(0, 5).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectProject(item.id)}
+                  className={cn(
+                    'flex items-center justify-between gap-2 rounded-[8px] border bg-ivory-high p-3.5 text-left transition-colors',
+                    item.id === workspace.project.id
+                      ? 'border-champagne'
+                      : 'border-outline hover:border-champagne',
+                  )}
+                >
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate text-[14px] font-medium text-ink">
+                      {item.title}
+                    </span>
+                    <span className="text-[12px] text-ink-muted tabular-nums">
+                      {item.status}
+                    </span>
+                  </div>
                   <span
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium',
-                      meta.badgeClass,
+                      'size-2 shrink-0 rounded-full',
+                      getProjectDotClass(item.status),
                     )}
-                  >
-                    <Icon className="size-3" aria-hidden="true" />
-                    {meta.label}
+                    aria-hidden="true"
+                  />
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="flex flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+            <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
+              Workspace Status
+            </h2>
+            <div className="flex flex-col gap-3">
+              {workspace.current_brief ? (
+                <div className="flex items-center gap-2.5">
+                  <span className="size-2 shrink-0 rounded-full bg-olive" aria-hidden="true" />
+                  <div className="flex flex-col">
+                    <span className="text-[14px] text-ink">
+                      Brief v{workspace.current_brief.version} active
+                    </span>
+                    <span className="text-[12px] text-ink-muted">
+                      {workspace.current_brief.source_type === 'USER_EDITED'
+                        ? 'User edited'
+                        : 'AI generated'}
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex items-center gap-2.5">
+                <span className="size-2 shrink-0 rounded-full bg-champagne" aria-hidden="true" />
+                <div className="flex flex-col">
+                  <span className="text-[14px] text-ink tabular-nums">
+                    {analysis.total_requirements} requirements classified
+                  </span>
+                  <span className="text-[12px] text-ink-muted tabular-nums">
+                    Run v{run.version}
                   </span>
                 </div>
+              </div>
 
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                  {req.description}
-                </p>
-
-                {req.source_text ? (
-                  <div className="mt-3 flex items-start gap-2 rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                    <Quote className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                    <span className="italic">"{req.source_text}"</span>
-                  </div>
-                ) : null}
-              </li>
-            )
-          })}
-          {filteredRequirements.length === 0 ? (
-            <li className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-              No requirements match the selected filter.
-            </li>
-          ) : null}
-        </ul>
-      </section>
+              <div className="flex items-center gap-2.5">
+                <span className="size-2 shrink-0 rounded-full bg-terracotta" aria-hidden="true" />
+                <div className="flex flex-col">
+                  <span className="text-[14px] text-ink tabular-nums">
+                    {metrics.openClarificationsCount} open clarification(s)
+                  </span>
+                  <span className="text-[12px] text-ink-muted tabular-nums">
+                    {metrics.completedDeliverablesCount}/{metrics.totalDeliverablesCount} deliverables complete
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
   )
 }

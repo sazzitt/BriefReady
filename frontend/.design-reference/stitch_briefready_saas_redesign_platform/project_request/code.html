@@ -1,0 +1,355 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Project Request — BriefReady</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#171717',
+        'on-primary': '#FFFDF8',
+        'primary-container': '#EAE4D8',
+        'on-primary-container': '#20201E',
+        'secondary': '#C5AE83',
+        'on-secondary': '#171717',
+        'secondary-container': '#F4EFE4',
+        'on-secondary-container': '#20201E',
+        'surface': '#F3EFE5',
+        'on-surface': '#20201E',
+        'surface-container-low': '#EAE4D8',
+        'surface-container': '#FFFDF8',
+        'surface-container-high': '#F9F6EE',
+        'on-surface-variant': '#6F6D66',
+        'outline': '#DED8CC',
+        'outline-variant': '#E8E2D6',
+        'sidebar': '#171717',
+        'sidebar-surface': '#252525',
+        'on-sidebar': '#F3EFE5',
+        'on-sidebar-variant': '#A8A298',
+        'success': '#78816B',
+        'on-success': '#151414',
+        'success-container': '#EAEFE4',
+        'on-success-container': '#373E2E',
+        'warning': '#A66F52',
+        'on-warning': '#121111',
+        'warning-container': '#F5EAE3',
+        'on-warning-container': '#5A331F',
+        'error': '#9B3B2E',
+        'on-error': '#FFFDF8',
+        'error-container': '#F6E7E4',
+        'on-error-container': '#5B1E16',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '14px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.75px', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.4px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '500' }],
+        'body-lg': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Source+Code+Pro:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-secondary/30 selection:text-on-surface">
+  <div class="relative min-h-[1024px] flex bg-surface overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="sidebar-backdrop" class="fixed inset-0 z-30 bg-primary/40 backdrop-blur-sm hidden lg:hidden" aria-hidden="true"></div>
+
+    <!-- Deep-Black Left Sidebar -->
+    <aside id="app-sidebar" class="fixed inset-y-0 left-0 z-40 w-64 min-h-[1024px] bg-sidebar border-r border-sidebar-surface flex flex-col justify-between transition-transform duration-surface-enter ease-surface-enter -translate-x-full lg:translate-x-0 lg:static lg:shrink-0" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-lg p-md">
+        <!-- Brand -->
+        <div class="flex items-center justify-between px-sm pt-xs">
+          <a href="../project-request/ProjectRequest.html" class="flex items-center gap-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary rounded-sm">
+            <div class="w-8 h-8 rounded-sm bg-sidebar-surface border border-secondary/40 flex items-center justify-center shrink-0">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M5.5 4H12.5C14.7091 4 16.5 5.79086 16.5 8C16.5 10.2091 14.7091 12 12.5 12H5.5M5.5 12H13.5C15.9853 12 18 14.0147 18 16.5C18 18.9853 15.9853 21 13.5 21H5.5V4Z" stroke="#F3EFE5" stroke-width="1.75" stroke-linejoin="round"></path>
+                <path d="M9.5 8H12.5" stroke="#C5AE83" stroke-width="1.75" stroke-linecap="round"></path>
+                <path d="M9.5 16.5L11.5 18.5L15.2 14.6" stroke="#C5AE83" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+            <span class="font-headline text-headline-md text-on-sidebar sidebar-label" data-design-text-token="headline-md">BriefReady</span>
+          </a>
+          <button id="sidebar-close-mobile" type="button" aria-label="Close navigation" class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-sm text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <!-- Primary Navigation -->
+        <nav aria-label="Primary" class="flex flex-col gap-xs">
+          <a href="../project-request/ProjectRequest.html" aria-current="page" class="flex items-center gap-sm px-3 py-2.5 rounded-DEFAULT bg-secondary/15 border border-secondary/40 text-on-sidebar transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px] text-secondary shrink-0" aria-hidden="true">description</span>
+            <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Project Request</span>
+          </a>
+          <a href="../results-dashboard/ResultsDashboard.html" class="flex items-center gap-sm px-3 py-2.5 rounded-DEFAULT border border-transparent text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">dashboard</span>
+            <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Results Dashboard</span>
+          </a>
+          <a href="../project-brief/ProjectBrief.html" class="flex items-center gap-sm px-3 py-2.5 rounded-DEFAULT border border-transparent text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">article</span>
+            <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Project Brief</span>
+          </a>
+          <a href="../deliverables-checklist/DeliverablesChecklist.html" class="flex items-center gap-sm px-3 py-2.5 rounded-DEFAULT border border-transparent text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">check_box</span>
+            <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Deliverables Checklist</span>
+          </a>
+          <a href="../clarification-questions/ClarificationQuestions.html" class="flex items-center justify-between gap-sm px-3 py-2.5 rounded-DEFAULT border border-transparent text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+            <span class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">help_outline</span>
+              <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Clarification Questions</span>
+            </span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-sm bg-secondary text-on-secondary font-mono text-mono-sm tabular-nums sidebar-label" data-design-text-token="mono-sm">3</span>
+          </a>
+        </nav>
+
+        <!-- Projects Section -->
+        <div class="pt-md border-t border-sidebar-surface flex flex-col gap-sm sidebar-label">
+          <div class="flex items-center justify-between px-sm">
+            <span class="font-label text-label-sm text-on-sidebar-variant uppercase tracking-wider" data-design-text-token="label-sm">Projects</span>
+            <button type="button" class="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface font-label text-label-sm transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">add</span>
+              <span data-design-text-token="label-sm">New</span>
+            </button>
+          </div>
+          <div class="flex flex-col gap-xs">
+            <a href="../results-dashboard/ResultsDashboard.html" class="flex items-center justify-between gap-sm px-3 py-2 rounded-DEFAULT bg-sidebar-surface border border-secondary/30 text-on-sidebar transition-colors duration-state-change">
+              <span class="flex items-center gap-sm min-w-0">
+                <span class="w-2 h-2 rounded-full bg-secondary shrink-0" aria-hidden="true"></span>
+                <span class="font-body text-body-md truncate" data-design-text-token="body-md">Meridian FinTech Portal</span>
+              </span>
+            </a>
+            <a href="../results-dashboard/ResultsDashboard.html" class="flex items-center justify-between gap-sm px-3 py-2 rounded-DEFAULT text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+              <span class="flex items-center gap-sm min-w-0">
+                <span class="w-2 h-2 rounded-full bg-success shrink-0" aria-hidden="true"></span>
+                <span class="font-body text-body-md truncate" data-design-text-token="body-md">Kestrel Health Portal</span>
+              </span>
+            </a>
+            <a href="../results-dashboard/ResultsDashboard.html" class="flex items-center justify-between gap-sm px-3 py-2 rounded-DEFAULT text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+              <span class="flex items-center gap-sm min-w-0">
+                <span class="w-2 h-2 rounded-full bg-warning shrink-0" aria-hidden="true"></span>
+                <span class="font-body text-body-md truncate" data-design-text-token="body-md">Vanguard B2B Store</span>
+              </span>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Settings & User Profile -->
+      <div class="p-md border-t border-sidebar-surface flex flex-col gap-sm">
+        <a href="#" class="flex items-center gap-sm px-3 py-2 rounded-DEFAULT text-on-sidebar-variant hover:text-on-sidebar hover:bg-sidebar-surface transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">settings</span>
+          <span class="font-label text-label-lg sidebar-label" data-design-text-token="label-lg">Settings</span>
+        </a>
+        <div class="flex items-center gap-sm px-sm py-2 rounded-DEFAULT bg-sidebar-surface border border-secondary/20">
+          <div class="w-8 h-8 rounded-full bg-secondary text-on-secondary flex items-center justify-center shrink-0">
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">AR</span>
+          </div>
+          <div class="flex flex-col min-w-0 sidebar-label">
+            <span class="font-label text-label-lg text-on-sidebar truncate" data-design-text-token="label-lg">Alex Rivera</span>
+            <span class="font-label text-label-sm text-on-sidebar-variant truncate" data-design-text-token="label-sm">Product Architect</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Column -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <!-- Frosted Ivory Sticky Header -->
+      <header class="sticky top-0 z-20 h-16 bg-surface-container/80 backdrop-blur-md border-b border-outline px-md lg:px-xl flex items-center justify-between gap-md">
+        <div class="flex items-center gap-sm min-w-0">
+          <button id="sidebar-open-mobile" type="button" aria-label="Open navigation" class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">menu</span>
+          </button>
+          <button id="sidebar-collapse-btn" type="button" aria-label="Collapse sidebar" class="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dock_to_right</span>
+          </button>
+          <nav aria-label="Breadcrumb" class="flex items-center gap-sm min-w-0">
+            <span class="font-label text-label-lg text-on-surface-variant hidden sm:inline" data-design-text-token="label-lg">Project Workspace</span>
+            <span class="text-on-surface-variant/50 hidden sm:inline" aria-hidden="true">/</span>
+            <span class="font-title text-title-md text-on-surface truncate" data-design-text-token="title-md">Project Request</span>
+          </nav>
+        </div>
+
+        <div class="flex items-center gap-sm">
+          <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="relative hidden md:flex items-center w-64">
+            <span class="material-symbols-outlined text-[16px] text-on-surface-variant absolute left-3 pointer-events-none" aria-hidden="true">search</span>
+            <input type="search" placeholder="Search projects, specs..." class="w-full rounded-DEFAULT bg-surface-container/90 border border-outline pl-9 pr-3 py-1.5 font-body text-body-md text-on-surface placeholder:text-on-surface-variant/70 transition-colors duration-state-change focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+          </label>
+
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications" class="relative inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-surface-container/90 border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">notifications</span>
+            <span class="w-2 h-2 rounded-full bg-warning absolute top-2 right-2" aria-hidden="true"></span>
+          </button>
+
+          <button type="button" aria-label="Account menu" class="inline-flex items-center gap-xs pl-1.5 pr-2 py-1 rounded-DEFAULT bg-surface-container/90 border border-outline hover:bg-surface-container-low transition-colors duration-state-change">
+            <span class="w-6 h-6 rounded-full bg-primary flex items-center justify-center font-label text-label-sm text-on-primary" data-design-text-token="label-sm">AR</span>
+            <span class="material-symbols-outlined text-[16px] text-on-surface-variant" aria-hidden="true">expand_more</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Content -->
+      <main class="flex-1 p-md lg:p-xl flex justify-center">
+        <div class="w-full max-w-3xl flex flex-col gap-lg">
+          <!-- Frosted Ivory Input Card -->
+          <section class="rounded-lg bg-surface-container/90 backdrop-blur-md border border-outline p-lg lg:p-xl shadow-[0_4px_24px_rgba(23,23,23,0.05)] flex flex-col gap-lg">
+            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-md">
+              <div class="flex flex-col gap-xs max-w-prose">
+                <h1 class="font-headline text-headline-lg text-on-surface text-balance" data-design-text-token="headline-lg">Client Request Input</h1>
+                <p class="font-body text-body-md text-on-surface-variant text-pretty" data-design-text-token="body-md">
+                  Paste an unstructured email, meeting note, or client message to extract requirements, surface gaps, and build an actionable project brief.
+                </p>
+              </div>
+              <button id="load-sample-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="shrink-0 inline-flex items-center justify-center gap-sm px-md py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-label text-label-lg transition-colors duration-state-change hover:bg-surface-container-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="material-symbols-outlined text-[16px] text-warning" aria-hidden="true">bolt</span>
+                <span data-design-text-token="label-lg">Load sample request</span>
+              </button>
+            </div>
+
+            <form class="flex flex-col gap-lg">
+              <!-- Original Client Request -->
+              <label class="flex flex-col gap-sm">
+                <span class="flex items-center justify-between gap-sm">
+                  <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">
+                    Original Client Request <span class="text-error">*</span>
+                  </span>
+                  <span id="request-counter" class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">0 / 20,000</span>
+                </span>
+                <textarea id="client-request-input" rows="9" maxlength="20000" placeholder="Paste raw client emails, chat threads, or discovery call notes..." class="w-full rounded-DEFAULT bg-surface-container border border-outline p-md font-body text-body-md text-on-surface placeholder:text-on-surface-variant/70 transition-colors duration-state-change focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary resize-y"></textarea>
+              </label>
+
+              <!-- Project Context -->
+              <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-sm">
+                <span class="flex items-center justify-between gap-sm">
+                  <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Project Context (optional)</span>
+                  <span id="context-counter" class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">0 / 5,000</span>
+                </span>
+                <input id="project-context-input" type="text" maxlength="5000" placeholder="e.g. B2B SaaS web app, regulated healthcare portal, existing Shopify store" class="w-full rounded-DEFAULT bg-surface-container border border-outline px-md py-2.5 font-body text-body-md text-on-surface placeholder:text-on-surface-variant/70 transition-colors duration-state-change focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+              </label>
+
+              <!-- Submit Action Row -->
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-md pt-md border-t border-outline-variant">
+                <span class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">
+                  Extracts requirements, deliverables, and open questions in ~8 seconds.
+                </span>
+                <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" onclick="window.location.href=&#39;../results-dashboard/ResultsDashboard.html&#39;" class="shrink-0 inline-flex items-center justify-center gap-sm px-lg py-2.5 rounded-DEFAULT bg-primary text-on-primary font-label text-label-lg transition-colors duration-state-change hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface">
+                  <span class="material-symbols-outlined text-[18px] text-secondary" aria-hidden="true">auto_awesome</span>
+                  <span data-design-text-token="label-lg">Analyze &amp; Generate Plan</span>
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const sidebar = document.getElementById('app-sidebar');
+      const backdrop = document.getElementById('sidebar-backdrop');
+      const openBtn = document.getElementById('sidebar-open-mobile');
+      const closeBtn = document.getElementById('sidebar-close-mobile');
+      const collapseBtn = document.getElementById('sidebar-collapse-btn');
+
+      function openDrawer() {
+        sidebar.classList.remove('-translate-x-full');
+        backdrop.classList.remove('hidden');
+      }
+      function closeDrawer() {
+        sidebar.classList.add('-translate-x-full');
+        backdrop.classList.add('hidden');
+      }
+      if (openBtn) openBtn.addEventListener('click', openDrawer);
+      if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
+      if (backdrop) backdrop.addEventListener('click', closeDrawer);
+
+      if (collapseBtn) {
+        collapseBtn.addEventListener('click', function () {
+          sidebar.classList.toggle('w-64');
+          sidebar.classList.toggle('w-20');
+          document.querySelectorAll('.sidebar-label').forEach(function (el) {
+            el.classList.toggle('hidden');
+          });
+        });
+      }
+
+      const reqInput = document.getElementById('client-request-input');
+      const ctxInput = document.getElementById('project-context-input');
+      const reqCounter = document.getElementById('request-counter');
+      const ctxCounter = document.getElementById('context-counter');
+      const sampleBtn = document.getElementById('load-sample-btn');
+
+      function updateCounters() {
+        reqCounter.textContent = reqInput.value.length.toLocaleString() + ' / 20,000';
+        ctxCounter.textContent = ctxInput.value.length.toLocaleString() + ' / 5,000';
+      }
+
+      reqInput.addEventListener('input', updateCounters);
+      ctxInput.addEventListener('input', updateCounters);
+
+      sampleBtn.addEventListener('click', function () {
+        reqInput.value = "Hi team,\n\nWe need to rebuild our institutional client onboarding portal before Q3. Right now, compliance officers manually review KYC documents via email, which takes 6–8 business days.\n\nKey things we need:\n- Multi-step onboarding flow with document upload (PDF, ID verification) and automated status tracking.\n- Role-based access control for Client Admins, Compliance Reviewers, and Auditors.\n- SSO integration with Okta and full audit logging for SOC 2.\n- Real-time webhook notifications to our internal CRM when an application moves to Under Review or Approved.\n\nNot sure yet if we need a native mobile app or if a responsive web portal is enough for Phase 1. Also need clarity on data retention rules for EU clients.";
+        ctxInput.value = "B2B FinTech SaaS portal, SOC 2 Type II & GDPR regulated, Okta SSO";
+        updateCounters();
+      });
+    })();
+  </script>
+
+
+</body></html>

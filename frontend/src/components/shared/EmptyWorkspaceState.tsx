@@ -1,5 +1,4 @@
 import { FileText } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 
 interface EmptyWorkspaceStateProps {
   title: string
@@ -13,17 +12,21 @@ export function EmptyWorkspaceState({
   onGoToRequest,
 }: EmptyWorkspaceStateProps) {
   return (
-    <section className="rounded-xl border border-dashed border-border bg-card p-8 text-center shadow-2xs">
-      <div className="mx-auto flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+    <section className="mx-auto max-w-2xl rounded-[14px] border border-outline bg-ivory/90 p-10 text-center shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+      <div className="mx-auto flex size-11 items-center justify-center rounded-[8px] border border-outline bg-ivory-high text-ink">
         <FileText className="size-5" aria-hidden="true" />
       </div>
-      <h2 className="mt-4 text-lg font-semibold text-foreground">{title}</h2>
-      <p className="mx-auto mt-1.5 max-w-md text-sm text-muted-foreground">
+      <h2 className="mt-4 text-[18px] font-semibold tracking-[-0.2px] text-ink">{title}</h2>
+      <p className="mx-auto mt-1.5 max-w-md text-[14px] leading-relaxed text-ink-muted">
         {description}
       </p>
-      <Button type="button" className="mt-5" onClick={onGoToRequest}>
+      <button
+        type="button"
+        onClick={onGoToRequest}
+        className="mt-6 inline-flex items-center justify-center rounded-[8px] bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface"
+      >
         Go to Project Request
-      </Button>
+      </button>
     </section>
   )
 }

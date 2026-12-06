@@ -1,5 +1,4 @@
 import { AlertCircle, CheckCircle2, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 interface WorkspaceNoticeProps {
@@ -20,10 +19,10 @@ export function WorkspaceNotice({
     <div
       role={isError ? 'alert' : 'status'}
       className={cn(
-        'flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm',
+        'flex items-start justify-between gap-3 rounded-[10px] border px-4 py-3 text-[13px]',
         isError
-          ? 'border-destructive/40 bg-destructive/10 text-destructive'
-          : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200',
+          ? 'border-crimson/30 bg-crimson-bg text-crimson-fg'
+          : 'border-olive/30 bg-olive-bg text-olive-fg',
       )}
     >
       <div className="flex items-start gap-2.5">
@@ -31,15 +30,14 @@ export function WorkspaceNotice({
         <p className="leading-relaxed">{message}</p>
       </div>
       {onDismiss ? (
-        <Button
+        <button
           type="button"
-          variant="ghost"
-          size="icon-xs"
           onClick={onDismiss}
           aria-label="Dismiss notification"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] opacity-75 transition-opacity hover:opacity-100"
         >
           <X className="size-3.5" aria-hidden="true" />
-        </Button>
+        </button>
       ) : null}
     </div>
   )

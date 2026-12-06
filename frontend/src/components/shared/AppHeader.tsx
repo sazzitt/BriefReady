@@ -1,20 +1,47 @@
-import { BookmarkCheck, Loader2, LogIn, LogOut, Menu } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import {
+  BookmarkCheck,
+  Loader2,
+  LogIn,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+} from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
+import type { WorkspaceSectionId } from '@/lib/workspace-helpers'
 import type { ProjectSummary } from '@/types'
 
 interface AppHeaderProps {
   isMobileNavOpen: boolean
+  isSidebarCollapsed: boolean
+  activeSection: WorkspaceSectionId
   onOpenMobileNav: () => void
+  onToggleSidebarCollapse: () => void
+  searchQuery: string
+  onSearchQueryChange: (value: string) => void
   activeProject?: ProjectSummary | null
   isClaiming?: boolean
   onClaimProject?: () => void
   onOpenAuthModal: () => void
 }
 
+const SECTION_TITLES: Record<WorkspaceSectionId, string> = {
+  'request-input': 'Project Request',
+  'results-dashboard': 'Results Dashboard',
+  'project-brief': 'Project Brief',
+  'deliverables-checklist': 'Deliverables Checklist',
+  'clarification-questions': 'Clarification Questions',
+}
+
 export function AppHeader({
   isMobileNavOpen,
+  isSidebarCollapsed,
+  activeSection,
   onOpenMobileNav,
+  onToggleSidebarCollapse,
+  searchQuery,
+  onSearchQueryChange,
   activeProject = null,
   isClaiming = false,
   onClaimProject,
@@ -27,89 +54,113 @@ export function AppHeader({
     Boolean(onClaimProject)
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur-xs sm:px-6">
-      <div className="flex min-w-0 items-center gap-3">
-        <Button
+    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-outline bg-ivory/80 px-4 backdrop-blur-md lg:px-8">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <button
           type="button"
-          variant="outline"
-          size="icon-sm"
           onClick={onOpenMobileNav}
           aria-label="Open navigation menu"
           aria-expanded={isMobileNavOpen}
-          className="md:hidden"
+          className="inline-flex size-9 items-center justify-center rounded-[8px] border border-outline bg-ivory text-ink-muted transition-colors hover:text-ink lg:hidden"
         >
-          <Menu className="size-4" aria-hidden="true" />
-        </Button>
-        <div className="flex min-w-0 items-center gap-2 text-sm">
-          <span className="font-semibold tracking-tight text-foreground md:hidden">
-            BriefReady
+          <Menu className="size-[18px]" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleSidebarCollapse}
+          aria-label={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className="hidden size-8 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-cream-low hover:text-ink lg:inline-flex"
+        >
+          {isSidebarCollapsed ? (
+            <PanelLeftOpen className="size-[18px]" aria-hidden="true" />
+          ) : (
+            <PanelLeftClose className="size-[18px]" aria-hidden="true" />
+          )}
+        </button>
+
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2">
+          <span className="hidden text-[13px] font-medium text-ink-muted sm:inline">
+            Project Workspace
           </span>
-          <span className="text-muted-foreground md:hidden" aria-hidden="true">
+          <span className="hidden text-ink-muted/50 sm:inline" aria-hidden="true">
             /
           </span>
-          <span className="truncate font-medium text-foreground">
-            {activeProject ? activeProject.title : 'Project Workspace'}
+          <span className="truncate text-[15px] font-medium tracking-[-0.1px] text-ink">
+            {activeProject ? activeProject.title : SECTION_TITLES[activeSection]}
           </span>
           {activeProject ? (
-            <span className="hidden rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline-flex">
+            <span className="hidden rounded-[6px] border border-champagne/60 bg-champagne-soft px-2 py-0.5 text-[11px] font-medium text-ink sm:inline-flex">
               {activeProject.status}
             </span>
           ) : null}
-        </div>
+        </nav>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2.5">
+        <label className="relative hidden w-60 items-center md:flex">
+          <Search
+            className="pointer-events-none absolute left-3 size-4 text-ink-muted"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => onSearchQueryChange(e.target.value)}
+            placeholder="Search projects, specs..."
+            aria-label="Search projects and specifications"
+            className="w-full rounded-[8px] border border-outline bg-ivory/90 py-1.5 pr-3 pl-9 text-[13px] text-ink placeholder:text-ink-muted/70 transition-colors focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+          />
+        </label>
+
         {showClaimAction ? (
-          <Button
+          <button
             type="button"
-            size="sm"
-            variant="outline"
             disabled={isClaiming}
             onClick={onClaimProject}
+            className="inline-flex items-center gap-1.5 rounded-[8px] border border-champagne bg-champagne-soft px-3 py-1.5 text-[13px] font-medium text-ink transition-colors hover:bg-champagne/30 disabled:opacity-60"
           >
             {isClaiming ? (
               <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
             ) : (
-              <BookmarkCheck className="size-3.5" aria-hidden="true" />
+              <BookmarkCheck className="size-3.5 text-primary" aria-hidden="true" />
             )}
             <span>Claim Project</span>
-          </Button>
+          </button>
         ) : null}
 
         {status === 'loading' ? (
-          <span className="text-xs text-muted-foreground">Checking session...</span>
+          <span className="text-[12px] text-ink-muted">Checking session...</span>
         ) : status === 'authenticated' && user ? (
           <div className="flex items-center gap-2">
-            <span className="hidden max-w-44 truncate text-xs text-muted-foreground sm:inline">
+            <span className="hidden max-w-40 truncate text-[12px] text-ink-muted sm:inline">
               {user.email}
             </span>
-            <Button
+            <button
               type="button"
-              variant="outline"
-              size="sm"
               onClick={() => {
                 void signOut()
               }}
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-outline bg-ivory/90 px-3 py-1.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low"
             >
               <LogOut className="size-3.5" aria-hidden="true" />
               <span>Sign Out</span>
-            </Button>
+            </button>
           </div>
         ) : (
-          <Button
+          <button
             type="button"
-            variant="outline"
-            size="sm"
             onClick={onOpenAuthModal}
             title={
               isConfigured
                 ? 'Sign in or create an account'
                 : 'Configure Supabase Auth environment variables'
             }
+            className="inline-flex items-center gap-1.5 rounded-[8px] border border-outline bg-ivory/90 px-3 py-1.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low"
           >
             <LogIn className="size-3.5" aria-hidden="true" />
             <span>Sign In</span>
-          </Button>
+          </button>
         )}
       </div>
     </header>
