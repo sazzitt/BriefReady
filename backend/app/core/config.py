@@ -41,11 +41,16 @@ class Settings(BaseSettings):
         description="Allowed frontend origins for CORS requests.",
     )
     cors_allowed_methods: list[str] = Field(
-        default_factory=lambda: ["GET", "POST", "OPTIONS"],
+        default_factory=lambda: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         description="HTTP methods permitted for CORS requests.",
     )
     cors_allowed_headers: list[str] = Field(
-        default_factory=lambda: ["Content-Type", "Accept"],
+        default_factory=lambda: [
+            "Content-Type",
+            "Accept",
+            "Authorization",
+            "X-Claim-Token",
+        ],
         description="HTTP request headers permitted for CORS requests.",
     )
     cors_allow_credentials: bool = Field(
@@ -109,17 +114,60 @@ class Settings(BaseSettings):
         description="Optional explicit asyncpg statement_cache_size override.",
     )
 
+    # Supabase Auth JWT verification configuration (JWKS preferred; optional HS256 fallback)
+    supabase_url: str | None = Field(
+        default=None,
+        description="Supabase project base URL (https://<ref>.supabase.co) used for JWKS discovery and issuer checks.",
+    )
+    supabase_jwt_audience: str = Field(
+        default="authenticated",
+        min_length=1,
+        description="Expected JWT audience claim ('aud') for authenticated Supabase users.",
+    )
+    supabase_jwks_ttl_seconds: float = Field(
+        default=3600.0,
+        gt=0.0,
+        le=86400.0,
+        description="Cache TTL in seconds for fetched Supabase JWKS public keys.",
+    )
+    supabase_jwks_timeout_seconds: float = Field(
+        default=10.0,
+        gt=0.0,
+        le=60.0,
+        description="HTTP timeout in seconds when fetching Supabase JWKS keys.",
+    )
+    supabase_jwt_secret: SecretStr | None = Field(
+        default=None,
+        description="Optional legacy HS256 JWT secret. JWKS asymmetric verification is preferred.",
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
-    @field_validator("groq_api_key", mode="before")
+    @field_validator("groq_api_key", "supabase_jwt_secret", mode="before")
     @classmethod
-    def normalize_blank_groq_api_key(cls, value: object) -> object:
-        """Treat empty or whitespace-only GROQ_API_KEY values as None."""
+    def normalize_blank_secrets(cls, value: object) -> object:
+        """Treat empty or whitespace-only secret values as None."""
         return _normalize_blank_secret(value)
+
+    @field_validator("supabase_url", mode="before")
+    @classmethod
+    def validate_supabase_url(cls, value: object) -> str | None:
+        """Normalize blank SUPABASE_URL to None and validate base HTTP(S) URL."""
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("SUPABASE_URL must be a URL string.")
+        stripped = value.strip().rstrip("/")
+        if not stripped:
+            return None
+        parsed = urlsplit(stripped)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("SUPABASE_URL must be an http:// or https:// URL with a host.")
+        return stripped
 
     @field_validator("database_url", mode="before")
     @classmethod
@@ -210,6 +258,19 @@ class Settings(BaseSettings):
                 return None
 
         return None
+
+    def resolve_supabase_issuer(self) -> str | None:
+        """Return expected Supabase Auth JWT issuer URL if SUPABASE_URL is configured."""
+        if not self.supabase_url:
+            return None
+        return f"{self.supabase_url}/auth/v1"
+
+    def resolve_supabase_jwks_url(self) -> str | None:
+        """Return Supabase Auth JWKS discovery endpoint URL if SUPABASE_URL is configured."""
+        issuer = self.resolve_supabase_issuer()
+        if not issuer:
+            return None
+        return f"{issuer}/.well-known/jwks.json"
 
 
 settings = Settings()

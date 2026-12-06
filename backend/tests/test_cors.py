@@ -149,11 +149,28 @@ class TestCorsMiddlewareBehavior:
             "/api/v1/analyze",
             headers={
                 "Origin": "http://localhost:5173",
-                "Access-Control-Request-Method": "DELETE",
+                "Access-Control-Request-Method": "TRACE",
                 "Access-Control-Request-Headers": "Content-Type",
             },
         )
         assert response.status_code == 400
+
+    def test_preflight_allows_patch_delete_and_auth_headers(self) -> None:
+        response = client.options(
+            "/api/v1/projects",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "PATCH",
+                "Access-Control-Request-Headers": "Content-Type, Authorization, X-Claim-Token",
+            },
+        )
+        assert response.status_code == 200
+        allow_methods = response.headers.get("access-control-allow-methods", "")
+        assert "PATCH" in allow_methods
+        assert "DELETE" in allow_methods
+        allow_headers = response.headers.get("access-control-allow-headers", "").lower()
+        assert "authorization" in allow_headers
+        assert "x-claim-token" in allow_headers
 
     def test_preflight_disallowed_header_rejected(self) -> None:
         response = client.options(

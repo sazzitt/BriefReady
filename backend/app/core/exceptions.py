@@ -90,6 +90,70 @@ class AIProviderError(AppException):
         )
 
 
+class UnauthorizedError(AppException):
+    """Raised when authentication credentials are missing, invalid, or expired."""
+
+    def __init__(
+        self,
+        message: str = "Authentication required.",
+        details: list[dict[str, object]] | None = None,
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="UNAUTHORIZED",
+            message=message,
+            details=details,
+        )
+
+
+class ForbiddenError(AppException):
+    """Raised when the caller lacks permission for the requested operation."""
+
+    def __init__(
+        self,
+        message: str = "Access denied.",
+        details: list[dict[str, object]] | None = None,
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="FORBIDDEN",
+            message=message,
+            details=details,
+        )
+
+
+class NotFoundError(AppException):
+    """Raised when a requested resource does not exist or is not accessible to the caller."""
+
+    def __init__(
+        self,
+        message: str = "Resource not found.",
+        details: list[dict[str, object]] | None = None,
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="NOT_FOUND",
+            message=message,
+            details=details,
+        )
+
+
+class ConflictError(AppException):
+    """Raised when an operation conflicts with existing database or state constraints."""
+
+    def __init__(
+        self,
+        message: str = "Resource conflict.",
+        details: list[dict[str, object]] | None = None,
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="CONFLICT",
+            message=message,
+            details=details,
+        )
+
+
 def _error_json_response(
     *,
     status_code: int,

@@ -1,0 +1,102 @@
+"""Repository for public.users profile reads and defensive auth synchronization."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+
+from app.core.exceptions import ConflictError, UnauthorizedError
+from app.repositories._base import DbActor, scoped_connection
+from app.repositories.models import UserRecord
+
+_USER_COLUMNS = "id, email, full_name, created_at, updated_at"
+
+_UPSERT_USER_SQL = f"""
+INSERT INTO public.users (id, email, full_name)
+VALUES ($1, $2, $3)
+ON CONFLICT (id) DO UPDATE
+SET email = EXCLUDED.email,
+    full_name = COALESCE(EXCLUDED.full_name, public.users.full_name)
+WHERE public.users.email IS DISTINCT FROM EXCLUDED.email
+   OR public.users.full_name IS DISTINCT FROM COALESCE(EXCLUDED.full_name, public.users.full_name)
+RETURNING {_USER_COLUMNS}
+""".strip()
+
+_SELECT_USER_SQL = f"SELECT {_USER_COLUMNS} FROM public.users WHERE id = $1"
+
+
+def _row_to_user(row: Mapping[str, Any]) -> UserRecord:
+    return UserRecord(
+        id=row["id"],
+        email=row["email"],
+        full_name=row["full_name"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+class UsersRepository:
+    """Data-access operations for public.users under transaction-local RLS."""
+
+    def __init__(self, pool: asyncpg.Pool | None = None) -> None:
+        self._pool = pool
+
+    async def get_by_id(
+        self,
+        actor: DbActor,
+        user_id: UUID,
+        *,
+        connection: asyncpg.Connection | None = None,
+    ) -> UserRecord | None:
+        """Fetch a user profile visible to the authenticated actor."""
+        async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            row = await conn.fetchrow(_SELECT_USER_SQL, user_id)
+        return _row_to_user(row) if row is not None else None
+
+    async def sync_authenticated_user(
+        self,
+        *,
+        user_id: UUID,
+        email: str | None,
+        full_name: str | None = None,
+        connection: asyncpg.Connection | None = None,
+    ) -> UserRecord:
+        """Defensively mirror Supabase Auth identity claims into public.users.
+
+        Matches public.handle_new_auth_user() normalization and fails closed on
+        cross-user duplicate email collisions (SQLSTATE 23505).
+        """
+        actor = DbActor.authenticated(user_id)
+        normalized_email = (email or "").strip()[:320]
+        normalized_full_name = (full_name or "").strip()[:200] or None
+
+        async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            if not normalized_email:
+                existing = await conn.fetchrow(_SELECT_USER_SQL, user_id)
+                if existing is None:
+                    raise UnauthorizedError(
+                        message="Authenticated account is missing a verified email address.",
+                    )
+                return _row_to_user(existing)
+
+            try:
+                row = await conn.fetchrow(
+                    _UPSERT_USER_SQL,
+                    user_id,
+                    normalized_email,
+                    normalized_full_name,
+                )
+            except asyncpg.UniqueViolationError as exc:
+                raise ConflictError(
+                    message="Email address is already associated with another account.",
+                ) from exc
+
+            if row is None:
+                row = await conn.fetchrow(_SELECT_USER_SQL, user_id)
+                if row is None:
+                    raise UnauthorizedError(message="Unable to load authenticated user profile.")
+
+        return _row_to_user(row)
