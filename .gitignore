@@ -57,3 +57,8 @@ node_modules/
 *.local
 *.tsbuildinfo
 !frontend/src/lib/
+
+# Manual database backups (must also be stored outside the repository)
+*.dump
+*.backup
+backups/
