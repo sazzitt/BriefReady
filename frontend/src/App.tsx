@@ -28,6 +28,7 @@ export function App() {
     metrics,
     isLoadingWorkspace,
     isGenerating,
+    analysisProgress,
     isSavingBrief,
     isRegeneratingBrief,
     isClaiming,
@@ -37,6 +38,7 @@ export function App() {
     setActiveSection,
     startNewProject,
     loadWorkspace,
+    resetAnalysisProgress,
     submitNewRequest,
     regenerateExistingProject,
     deleteProjectById,
@@ -93,11 +95,13 @@ export function App() {
           initialText={activeWorkspace?.project.original_text ?? ''}
           initialContext={activeWorkspace?.project.project_context ?? null}
           isGenerating={isGenerating}
+          analysisProgress={analysisProgress}
           documents={activeWorkspace?.documents ?? []}
           uploadItems={projectDocs.uploadItems}
           uploadBannerError={projectDocs.uploadBannerError}
           uploadBannerNotice={projectDocs.uploadBannerNotice}
           onClearUploadFeedback={projectDocs.clearUploadFeedback}
+          onDismissAnalysisFailure={resetAnalysisProgress}
           onUploadExistingFiles={projectDocs.uploadFiles}
           onInspectDocument={(docId) => {
             void projectDocs.openDocumentViewer(docId, null)
@@ -142,7 +146,9 @@ export function App() {
             }}
             onReprocessDocument={projectDocs.reprocessDocument}
             onDeleteDocument={projectDocs.deleteDocument}
-            onAnalyzeWithDocuments={() => regenerateExistingProject()}
+            onAnalyzeWithDocuments={async () => {
+              await regenerateExistingProject()
+            }}
             onSelectProject={(projectId) => {
               void loadWorkspace(projectId, 'results-dashboard')
             }}

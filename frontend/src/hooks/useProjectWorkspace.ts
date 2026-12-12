@@ -1,6 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '@/hooks/useAuth'
 import { useBriefReadyApi } from '@/hooks/useBriefReadyApi'
+import {
+  advancePipelineStageByElapsed,
+  applyDocumentUploadProgress,
+  beginPipelineAnalysisStage,
+  completeAnalysisProgress,
+  createIdleAnalysisProgress,
+  createRunningAnalysisProgress,
+  failAnalysisProgress,
+  formatAnalysisFailureMessage,
+  type AnalysisProgressState,
+} from '@/lib/analysis-progress'
 import {
   clearStoredClaimToken,
   getStoredClaimToken,
@@ -52,10 +63,46 @@ export function useProjectWorkspace() {
 
   const [isLoadingWorkspace, setIsLoadingWorkspace] = useState(false)
   const [isGenerating, setIsGenerating] = useState(false)
+  const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgressState>(() =>
+    createIdleAnalysisProgress(),
+  )
   const [isSavingBrief, setIsSavingBrief] = useState(false)
   const [isRegeneratingBrief, setIsRegeneratingBrief] = useState(false)
   const [isClaiming, setIsClaiming] = useState(false)
   const [mutatingIds, setMutatingIds] = useState<Set<string>>(() => new Set())
+
+  const isGeneratingRef = useRef(false)
+  const progressTimerRef = useRef<number | null>(null)
+
+  const stopProgressTimer = useCallback(() => {
+    if (progressTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearInterval(progressTimerRef.current)
+      progressTimerRef.current = null
+    }
+  }, [])
+
+  const startPipelineElapsedTimer = useCallback(() => {
+    stopProgressTimer()
+    if (typeof window === 'undefined') {
+      return
+    }
+    const startedAtMs = Date.now()
+    progressTimerRef.current = window.setInterval(() => {
+      const elapsedSec = Math.floor((Date.now() - startedAtMs) / 1000)
+      setAnalysisProgress((prev) => advancePipelineStageByElapsed(prev, elapsedSec))
+    }, 1000)
+  }, [stopProgressTimer])
+
+  useEffect(() => {
+    return () => {
+      stopProgressTimer()
+    }
+  }, [stopProgressTimer])
+
+  const resetAnalysisProgress = useCallback(() => {
+    stopProgressTimer()
+    setAnalysisProgress(createIdleAnalysisProgress())
+  }, [stopProgressTimer])
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [infoMessage, setInfoMessage] = useState<string | null>(null)
@@ -70,6 +117,7 @@ export function useProjectWorkspace() {
 
   const loadWorkspace = useCallback(
     async (projectId: string, nextSection?: WorkspaceSectionId) => {
+      resetAnalysisProgress()
       setIsLoadingWorkspace(true)
       setErrorMessage(null)
       try {
@@ -85,7 +133,7 @@ export function useProjectWorkspace() {
         setIsLoadingWorkspace(false)
       }
     },
-    [api],
+    [api, resetAnalysisProgress],
   )
 
   useEffect(() => {
@@ -115,47 +163,87 @@ export function useProjectWorkspace() {
   }, [api, authStatus])
 
   const startNewProject = useCallback(() => {
+    resetAnalysisProgress()
     setActiveWorkspace(null)
     setActiveSection('request-input')
     setErrorMessage(null)
     setInfoMessage(null)
-  }, [])
+  }, [resetAnalysisProgress])
 
   const submitNewRequest = useCallback(
-    async (payload: ClientRequest, stagedFiles: File[] = []) => {
+    async (payload: ClientRequest, stagedFiles: File[] = []): Promise<boolean> => {
+      if (isGeneratingRef.current) {
+        return false
+      }
+      isGeneratingRef.current = true
       setIsGenerating(true)
       setErrorMessage(null)
       setInfoMessage(null)
+
+      const hasFiles = stagedFiles.length > 0
+      setAnalysisProgress(
+        createRunningAnalysisProgress({
+          includeDocumentUploadStages: hasFiles,
+          firstFilename: stagedFiles[0]?.name,
+          totalFiles: stagedFiles.length,
+        }),
+      )
+
+      let createdProject: ProjectSummary | null = null
+      const uploadedDocs: DocumentSummary[] = []
+      const uploadWarnings: string[] = []
+
       try {
-        if (stagedFiles.length === 0) {
+        if (!hasFiles) {
+          startPipelineElapsedTimer()
           const response = await api.createAndGenerateProject(payload)
+          stopProgressTimer()
           if (response.claim_token) {
             setStoredClaimToken(response.claim_token)
             setHasStoredAnonToken(true)
           }
+          setAnalysisProgress((prev) => completeAnalysisProgress(prev))
           setActiveWorkspace(response.workspace)
           setProjects((prev) => upsertProjectSummary(prev, response.workspace.project))
           setActiveSection('results-dashboard')
           setInfoMessage('Analysis, project brief, and deliverables generated.')
-          return
+          return true
         }
 
         const created = await api.createProject({
           original_text: payload.original_text,
           project_context: payload.project_context,
         })
+        createdProject = created.project
         if (created.claim_token) {
           setStoredClaimToken(created.claim_token)
           setHasStoredAnonToken(true)
         }
 
-        const uploadedDocs: DocumentSummary[] = []
-        const uploadWarnings: string[] = []
-        for (const file of stagedFiles) {
+        for (let idx = 0; idx < stagedFiles.length; idx += 1) {
+          const file = stagedFiles[idx]
+          setAnalysisProgress((prev) =>
+            applyDocumentUploadProgress(prev, {
+              currentIndex: idx + 1,
+              totalFiles: stagedFiles.length,
+              filename: file.name,
+              bytePercent: 0,
+            }),
+          )
           try {
             const doc = await api.uploadProjectDocument(created.project.id, file, {
               filename: file.name,
               claimTokenOverride: created.claim_token ?? undefined,
+              onUploadProgress: (percent) => {
+                setAnalysisProgress((prev) =>
+                  applyDocumentUploadProgress(prev, {
+                    currentIndex: idx + 1,
+                    totalFiles: stagedFiles.length,
+                    filename: file.name,
+                    bytePercent: percent,
+                  }),
+                )
+              },
             })
             uploadedDocs.push(doc)
             if (doc.extraction_status !== 'COMPLETED') {
@@ -170,7 +258,12 @@ export function useProjectWorkspace() {
           }
         }
 
+        setAnalysisProgress((prev) => beginPipelineAnalysisStage(prev))
+        startPipelineElapsedTimer()
         const generatedWorkspace = await api.generateForProject(created.project.id, payload)
+        stopProgressTimer()
+
+        setAnalysisProgress((prev) => completeAnalysisProgress(prev))
         setActiveWorkspace(generatedWorkspace)
         setProjects((prev) => upsertProjectSummary(prev, generatedWorkspace.project))
         setActiveSection('results-dashboard')
@@ -186,25 +279,60 @@ export function useProjectWorkspace() {
             ? `Analysis, project brief, and deliverables generated using ${readyCount} extracted document(s).`
             : 'Analysis, project brief, and deliverables generated.',
         )
+        return true
       } catch (err) {
-        setErrorMessage(formatErrorMessage(err, 'Failed to generate project workspace.'))
+        stopProgressTimer()
+        const safeErr = formatAnalysisFailureMessage(err, 'Failed to generate project workspace.')
+        if (createdProject) {
+          // Hydrate the already-created draft + documents so Retry continues on it cleanly without duplicating projects.
+          setActiveWorkspace({
+            project: createdProject,
+            current_analysis_run: null,
+            clarifications: [],
+            current_brief: null,
+            deliverables: [],
+            documents: uploadedDocs,
+          })
+          setProjects((prev) => upsertProjectSummary(prev, createdProject!))
+          const partialMsg =
+            uploadedDocs.length > 0
+              ? `Documents saved to project, but AI generation did not complete: ${safeErr}`
+              : safeErr
+          setAnalysisProgress((prev) => failAnalysisProgress(prev, partialMsg))
+          setErrorMessage(partialMsg)
+          return true
+        }
+        setAnalysisProgress((prev) => failAnalysisProgress(prev, safeErr))
+        setErrorMessage(safeErr)
+        return false
       } finally {
+        stopProgressTimer()
+        isGeneratingRef.current = false
         setIsGenerating(false)
       }
     },
-    [api],
+    [api, startPipelineElapsedTimer, stopProgressTimer],
   )
 
   const regenerateExistingProject = useCallback(
-    async (payload?: ClientRequest) => {
-      if (!activeWorkspace) {
-        return
+    async (payload?: ClientRequest): Promise<boolean> => {
+      if (!activeWorkspace || isGeneratingRef.current) {
+        return false
       }
+      isGeneratingRef.current = true
       setIsGenerating(true)
       setErrorMessage(null)
       setInfoMessage(null)
+      setAnalysisProgress(
+        createRunningAnalysisProgress({
+          includeDocumentUploadStages: false,
+        }),
+      )
+      startPipelineElapsedTimer()
       try {
         const updated = await api.generateForProject(activeWorkspace.project.id, payload)
+        stopProgressTimer()
+        setAnalysisProgress((prev) => completeAnalysisProgress(prev))
         setActiveWorkspace(updated)
         setProjects((prev) => upsertProjectSummary(prev, updated.project))
         setActiveSection('results-dashboard')
@@ -218,13 +346,20 @@ export function useProjectWorkspace() {
             ? `Project workspace updated with analysis run v${updated.current_analysis_run?.version ?? 1} incorporating ${analyzedDocsCount} document(s).`
             : 'Project workspace updated with a new analysis snapshot.',
         )
+        return true
       } catch (err) {
-        setErrorMessage(formatErrorMessage(err, 'Failed to re-analyze project.'))
+        stopProgressTimer()
+        const safeErr = formatAnalysisFailureMessage(err, 'Failed to re-analyze project.')
+        setAnalysisProgress((prev) => failAnalysisProgress(prev, safeErr))
+        setErrorMessage(safeErr)
+        return false
       } finally {
+        stopProgressTimer()
+        isGeneratingRef.current = false
         setIsGenerating(false)
       }
     },
-    [api, activeWorkspace],
+    [api, activeWorkspace, startPipelineElapsedTimer, stopProgressTimer],
   )
 
   const applyProjectDocuments = useCallback((nextDocuments: DocumentSummary[]) => {
@@ -461,6 +596,7 @@ export function useProjectWorkspace() {
     hasStoredAnonToken,
     isLoadingWorkspace,
     isGenerating,
+    analysisProgress,
     isSavingBrief,
     isRegeneratingBrief,
     isClaiming,
@@ -470,6 +606,7 @@ export function useProjectWorkspace() {
     setActiveSection,
     startNewProject,
     loadWorkspace,
+    resetAnalysisProgress,
     submitNewRequest,
     regenerateExistingProject,
     deleteProjectById,

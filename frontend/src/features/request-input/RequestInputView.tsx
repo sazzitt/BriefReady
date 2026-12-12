@@ -1,7 +1,13 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { FileText, Loader2, Sparkles, Zap } from 'lucide-react'
 import { DocumentUploadDropzone } from '@/features/documents/DocumentUploadDropzone'
+import { AnalysisProgressCard } from '@/features/request-input/AnalysisProgressCard'
 import type { DocumentUploadItemState } from '@/hooks/useProjectDocuments'
+import {
+  createIdleAnalysisProgress,
+  getAnalysisStageLabel,
+  type AnalysisProgressState,
+} from '@/lib/analysis-progress'
 import {
   DOCUMENT_STATUS_META,
   MAX_DOCUMENT_FILE_SIZE_BYTES,
@@ -15,21 +21,23 @@ interface RequestInputViewProps {
   initialContext?: string | null
   activeProjectId?: string | null
   isGenerating: boolean
+  analysisProgress?: AnalysisProgressState
   documents?: DocumentSummary[]
   uploadItems?: DocumentUploadItemState[]
   uploadBannerError?: string | null
   uploadBannerNotice?: string | null
   onClearUploadFeedback?: () => void
+  onDismissAnalysisFailure?: () => void
   onUploadExistingFiles?: (files: File[]) => Promise<void>
   onInspectDocument?: (documentId: string) => void
   onSubmitNew: (
     payload: { original_text: string; project_context: string | null },
     stagedFiles?: File[],
-  ) => Promise<void>
+  ) => Promise<boolean>
   onRegenerateExisting?: (payload: {
     original_text: string
     project_context: string | null
-  }) => Promise<void>
+  }) => Promise<boolean>
 }
 
 const SAMPLE_REQUEST =
@@ -41,11 +49,13 @@ export function RequestInputView({
   initialContext = null,
   activeProjectId = null,
   isGenerating,
+  analysisProgress = createIdleAnalysisProgress(),
   documents = [],
   uploadItems = [],
   uploadBannerError = null,
   uploadBannerNotice = null,
   onClearUploadFeedback,
+  onDismissAnalysisFailure,
   onUploadExistingFiles,
   onInspectDocument,
   onSubmitNew,
@@ -56,6 +66,7 @@ export function RequestInputView({
   const [validationError, setValidationError] = useState<string | null>(null)
   const [stagedFiles, setStagedFiles] = useState<File[]>([])
   const [stagedUploadError, setStagedUploadError] = useState<string | null>(null)
+  const lastSubmitModeRef = useRef<'new' | 'update'>('new')
 
   function handleSelectStagedFiles(picked: File[]) {
     setStagedUploadError(null)
@@ -83,6 +94,9 @@ export function RequestInputView({
   }
 
   async function submitRequest(updateCurrent: boolean) {
+    if (isGenerating) {
+      return
+    }
     const trimmedText = originalText.trim()
     if (!trimmedText) {
       setValidationError('Please enter a client request before analyzing.')
@@ -103,13 +117,16 @@ export function RequestInputView({
       project_context: trimmedContext ? trimmedContext : null,
     }
     if (updateCurrent && activeProjectId && onRegenerateExisting) {
+      lastSubmitModeRef.current = 'update'
       await onRegenerateExisting(payload)
       return
     }
-    const filesToSend = stagedFiles
-    setStagedFiles([])
+    lastSubmitModeRef.current = 'new'
     setStagedUploadError(null)
-    await onSubmitNew(payload, filesToSend)
+    const completedCleanly = await onSubmitNew(payload, stagedFiles)
+    if (completedCleanly) {
+      setStagedFiles([])
+    }
   }
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
@@ -287,13 +304,16 @@ export function RequestInputView({
               className="inline-flex shrink-0 items-center justify-center gap-2 rounded-[8px] bg-primary px-6 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60"
             >
               {isGenerating ? (
-                <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />
+                <Loader2
+                  className="size-4 animate-spin motion-reduce:animate-none text-champagne"
+                  aria-hidden="true"
+                />
               ) : (
                 <Sparkles className="size-4 text-champagne" aria-hidden="true" />
               )}
               <span>
                 {isGenerating
-                  ? 'Analyzing & generating...'
+                  ? `${getAnalysisStageLabel(analysisProgress.activeStageId)}...`
                   : activeProjectId
                     ? 'Analyze as New Project'
                     : 'Analyze & Generate Plan'}
@@ -301,6 +321,18 @@ export function RequestInputView({
             </button>
           </div>
         </div>
+
+        <AnalysisProgressCard
+          progress={analysisProgress}
+          isRetrying={isGenerating}
+          onRetry={() => {
+            const shouldUpdate =
+              Boolean(activeProjectId && onRegenerateExisting) &&
+              (lastSubmitModeRef.current === 'update' || documents.length > 0)
+            void submitRequest(shouldUpdate)
+          }}
+          onDismissFailure={onDismissAnalysisFailure}
+        />
       </form>
     </section>
   )
