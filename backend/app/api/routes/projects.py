@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
+from fastapi import APIRouter, Depends, File, Header, Query, Response, UploadFile, status
 
 from app.api.dependencies import (
     ActorContext,
@@ -17,9 +17,17 @@ from app.api.dependencies import (
 from app.repositories import ProjectStatus
 from app.schemas.error import ErrorResponse
 from app.schemas.persistence import (
+    BriefRestoreRequest,
     BriefUpdateRequest,
+    BriefVersionComparisonResponse,
+    BriefVersionDetailResponse,
+    BriefVersionListResponse,
     ClarificationAnswerRequest,
     DeliverableToggleRequest,
+    DocumentContentResponse,
+    DocumentListResponse,
+    DocumentSummaryResponse,
+    OwnerReviewListResponse,
     PersistedBriefResponse,
     PersistedClarificationItem,
     PersistedDeliverableItem,
@@ -31,8 +39,20 @@ from app.schemas.persistence import (
     ProjectSummaryResponse,
     ProjectUpdateRequest,
     ProjectWorkspaceResponse,
+    ShareLinkCreateRequest,
+    ShareLinkCreateResponse,
+    ShareLinkListResponse,
+    ShareLinkSummaryResponse,
 )
 from app.schemas.requirement import ClientRequest
+from app.services.client_review_service import (
+    ClientReviewService,
+    get_client_review_service,
+)
+from app.services.document_service import (
+    DocumentIntelligenceService,
+    get_document_intelligence_service,
+)
 from app.services.project_service import (
     ProjectPersistenceService,
     get_project_persistence_service,
@@ -264,6 +284,114 @@ async def regenerate_brief(
     return await service.regenerate_brief(actor_ctx.actor, project_id=project_id)
 
 
+@router.get(
+    "/{project_id}/brief/current",
+    response_model=BriefVersionDetailResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Retrieve the current ProjectBrief version snapshot",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def get_current_brief_version(
+    project_id: UUID,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ProjectPersistenceService = Depends(get_project_persistence_service),
+) -> BriefVersionDetailResponse:
+    """Return the active brief version and its immutable snapshot artifacts."""
+    return await service.get_current_brief_version(
+        actor_ctx.actor, project_id=project_id
+    )
+
+
+@router.get(
+    "/{project_id}/brief/versions",
+    response_model=BriefVersionListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List brief version history for a project newest first",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def list_brief_versions(
+    project_id: UUID,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ProjectPersistenceService = Depends(get_project_persistence_service),
+) -> BriefVersionListResponse:
+    """Return paginated immutable brief versions ordered newest first."""
+    return await service.list_brief_versions(
+        actor_ctx.actor,
+        project_id=project_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/{project_id}/brief/compare",
+    response_model=BriefVersionComparisonResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Compare two brief versions and return structured changes",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def compare_brief_versions(
+    project_id: UUID,
+    from_version: int = Query(..., ge=1),
+    to_version: int = Query(..., ge=1),
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ProjectPersistenceService = Depends(get_project_persistence_service),
+) -> BriefVersionComparisonResponse:
+    """Compare two brief version snapshots for added, removed, and modified content."""
+    return await service.compare_brief_versions(
+        actor_ctx.actor,
+        project_id=project_id,
+        from_version=from_version,
+        to_version=to_version,
+    )
+
+
+@router.get(
+    "/{project_id}/brief/versions/{version_ref}",
+    response_model=BriefVersionDetailResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Retrieve a specific historical or current brief version",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def get_brief_version(
+    project_id: UUID,
+    version_ref: str,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ProjectPersistenceService = Depends(get_project_persistence_service),
+) -> BriefVersionDetailResponse:
+    """Retrieve a specific brief version by positive integer version number or UUID."""
+    return await service.get_brief_version(
+        actor_ctx.actor,
+        project_id=project_id,
+        version_ref=version_ref,
+    )
+
+
+@router.post(
+    "/{project_id}/brief/versions/{version_ref}/restore",
+    response_model=BriefVersionDetailResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Restore a historical brief version as a new immutable current version",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def restore_brief_version(
+    project_id: UUID,
+    version_ref: str,
+    payload: BriefRestoreRequest | None = None,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ProjectPersistenceService = Depends(get_project_persistence_service),
+) -> BriefVersionDetailResponse:
+    """Restore an older brief version without overwriting or deleting existing versions."""
+    return await service.restore_brief_version(
+        actor_ctx.actor,
+        project_id=project_id,
+        version_ref=version_ref,
+        payload=payload,
+    )
+
+
 @router.patch(
     "/{project_id}/deliverables/{deliverable_id}",
     response_model=PersistedDeliverableItem,
@@ -284,4 +412,218 @@ async def toggle_deliverable(
         project_id=project_id,
         deliverable_id=deliverable_id,
         completed=payload.completed,
+    )
+
+
+@router.post(
+    "/{project_id}/documents",
+    response_model=DocumentSummaryResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload and extract text from a client PDF or DOCX document",
+    responses={
+        **_COMMON_ERROR_RESPONSES,
+        413: {"model": ErrorResponse, "description": "Uploaded file exceeds maximum allowed size."},
+        429: {"model": ErrorResponse, "description": "Upload rate limit exceeded."},
+    },
+)
+async def upload_project_document(
+    project_id: UUID,
+    response: Response,
+    file: UploadFile = File(...),
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: DocumentIntelligenceService = Depends(get_document_intelligence_service),
+) -> DocumentSummaryResponse:
+    """Validate, store privately, and extract text from a PDF or DOCX upload."""
+    result = await service.upload_and_extract(
+        actor_ctx.actor,
+        project_id=project_id,
+        upload=file,
+    )
+    if result.deduplicated:
+        response.status_code = status.HTTP_200_OK
+    return result
+
+
+@router.get(
+    "/{project_id}/documents",
+    response_model=DocumentListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List client documents attached to an owned project",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def list_project_documents(
+    project_id: UUID,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: DocumentIntelligenceService = Depends(get_document_intelligence_service),
+) -> DocumentListResponse:
+    """List documents attached to a project without exposing private storage keys."""
+    return await service.list_documents(actor_ctx.actor, project_id=project_id)
+
+
+@router.get(
+    "/{project_id}/documents/{document_id}",
+    response_model=DocumentSummaryResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Retrieve processing status and metadata for one project document",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def get_project_document_status(
+    project_id: UUID,
+    document_id: UUID,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: DocumentIntelligenceService = Depends(get_document_intelligence_service),
+) -> DocumentSummaryResponse:
+    """Retrieve extraction status, page counts, and error details for an owned document."""
+    return await service.get_document(
+        actor_ctx.actor, project_id=project_id, document_id=document_id
+    )
+
+
+@router.get(
+    "/{project_id}/documents/{document_id}/content",
+    response_model=DocumentContentResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Retrieve extracted text, page segments, and attributed requirements for a document",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def get_project_document_content(
+    project_id: UUID,
+    document_id: UUID,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: DocumentIntelligenceService = Depends(get_document_intelligence_service),
+) -> DocumentContentResponse:
+    """Return authorized extracted text and linked requirements for one project document."""
+    return await service.get_document_content(
+        actor_ctx.actor, project_id=project_id, document_id=document_id
+    )
+
+
+@router.post(
+    "/{project_id}/documents/{document_id}/reprocess",
+    response_model=DocumentSummaryResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Retry text extraction for an uploaded project document",
+    responses={
+        **_COMMON_ERROR_RESPONSES,
+        429: {"model": ErrorResponse, "description": "Upload/reprocess rate limit exceeded."},
+    },
+)
+async def reprocess_project_document(
+    project_id: UUID,
+    document_id: UUID,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: DocumentIntelligenceService = Depends(get_document_intelligence_service),
+) -> DocumentSummaryResponse:
+    """Re-run text extraction from private stored bytes cleanly."""
+    return await service.reprocess_document(
+        actor_ctx.actor, project_id=project_id, document_id=document_id
+    )
+
+
+@router.delete(
+    "/{project_id}/documents/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a project document and its private stored file",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def delete_project_document(
+    project_id: UUID,
+    document_id: UUID,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: DocumentIntelligenceService = Depends(get_document_intelligence_service),
+) -> Response:
+    """Remove document metadata, extracted content, and private binary file."""
+    await service.delete_document(
+        actor_ctx.actor, project_id=project_id, document_id=document_id
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{project_id}/share-links",
+    response_model=ShareLinkCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a time-limited client review share link (returns token once)",
+    responses=_COMMON_ERROR_RESPONSES
+    | {409: {"model": ErrorResponse, "description": "Brief missing or link cap reached."}},
+)
+async def create_project_share_link(
+    project_id: UUID,
+    payload: ShareLinkCreateRequest,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> ShareLinkCreateResponse:
+    """Create a secure shareable client review link; raw token is returned ONCE."""
+    return await service.create_share_link(
+        actor_ctx.actor, project_id=project_id, payload=payload
+    )
+
+
+@router.get(
+    "/{project_id}/share-links",
+    response_model=ShareLinkListResponse,
+    summary="List client review share links for a project",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def list_project_share_links(
+    project_id: UUID,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> ShareLinkListResponse:
+    """List active, expired, and revoked share links for an owned project."""
+    return await service.list_share_links(actor_ctx.actor, project_id=project_id)
+
+
+@router.get(
+    "/{project_id}/share-links/{share_link_id}",
+    response_model=ShareLinkSummaryResponse,
+    summary="Get status and metadata for one share link",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def get_project_share_link(
+    project_id: UUID,
+    share_link_id: UUID,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> ShareLinkSummaryResponse:
+    """Retrieve status and metadata for an owned project share link."""
+    return await service.get_share_link(
+        actor_ctx.actor, project_id=project_id, share_link_id=share_link_id
+    )
+
+
+@router.post(
+    "/{project_id}/share-links/{share_link_id}/revoke",
+    response_model=ShareLinkSummaryResponse,
+    summary="Revoke an active client review share link",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def revoke_project_share_link(
+    project_id: UUID,
+    share_link_id: UUID,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> ShareLinkSummaryResponse:
+    """Revoke a share link immediately without deleting immutable review history."""
+    return await service.revoke_share_link(
+        actor_ctx.actor, project_id=project_id, share_link_id=share_link_id
+    )
+
+
+@router.get(
+    "/{project_id}/reviews",
+    response_model=OwnerReviewListResponse,
+    summary="List paginated client review submissions for a project",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def list_project_reviews(
+    project_id: UUID,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> OwnerReviewListResponse:
+    """List immutable client approvals and change requests newest first."""
+    return await service.list_project_reviews(
+        actor_ctx.actor, project_id=project_id, limit=limit, offset=offset
     )

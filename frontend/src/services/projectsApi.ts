@@ -1,11 +1,19 @@
 import type {
   AnalysisResponse,
   BriefReadyPipelineResponse,
+  BriefRestoreRequest,
   BriefUpdateRequest,
+  BriefVersionComparison,
+  BriefVersionDetail,
+  BriefVersionListResponse,
   ClarificationAnswerRequest,
   ClientRequest,
   DeliverableToggleRequest,
+  DocumentContentResponse,
+  DocumentListResponse,
+  DocumentSummary,
   HealthResponse,
+  OwnerReviewListResponse,
   PersistedBrief,
   PersistedClarificationItem,
   PersistedDeliverableItem,
@@ -18,11 +26,20 @@ import type {
   ProjectSummary,
   ProjectUpdateRequest,
   ProjectWorkspace,
+  ShareLinkCreateRequest,
+  ShareLinkCreateResponse,
+  ShareLinkListResponse,
+  ShareLinkSummary,
 } from '../types/briefready.ts'
 import type { ApiClient } from './apiClient.ts'
 
 export interface ListProjectsParams {
   status?: ProjectStatus
+  limit?: number
+  offset?: number
+}
+
+export interface ListBriefVersionsParams {
   limit?: number
   offset?: number
 }
@@ -189,6 +206,87 @@ export function createBriefReadyApi(client: ApiClient) {
       })
     },
 
+    getCurrentBriefVersion(
+      projectId: string,
+      signal?: AbortSignal,
+    ): Promise<BriefVersionDetail> {
+      return client.request<BriefVersionDetail>(`/api/v1/projects/${projectId}/brief/current`, {
+        method: 'GET',
+        signal,
+      })
+    },
+
+    listBriefVersions(
+      projectId: string,
+      params?: ListBriefVersionsParams,
+      signal?: AbortSignal,
+    ): Promise<BriefVersionListResponse> {
+      const searchParams = new URLSearchParams()
+      if (params?.limit !== undefined) {
+        searchParams.set('limit', String(params.limit))
+      }
+      if (params?.offset !== undefined) {
+        searchParams.set('offset', String(params.offset))
+      }
+      const query = searchParams.toString()
+      const path = `/api/v1/projects/${projectId}/brief/versions${query ? `?${query}` : ''}`
+      return client.request<BriefVersionListResponse>(path, {
+        method: 'GET',
+        signal,
+      })
+    },
+
+    getBriefVersion(
+      projectId: string,
+      versionRef: number | string,
+      signal?: AbortSignal,
+    ): Promise<BriefVersionDetail> {
+      const encodedRef = encodeURIComponent(String(versionRef))
+      return client.request<BriefVersionDetail>(
+        `/api/v1/projects/${projectId}/brief/versions/${encodedRef}`,
+        {
+          method: 'GET',
+          signal,
+        },
+      )
+    },
+
+    compareBriefVersions(
+      projectId: string,
+      fromVersion: number,
+      toVersion: number,
+      signal?: AbortSignal,
+    ): Promise<BriefVersionComparison> {
+      const searchParams = new URLSearchParams({
+        from_version: String(fromVersion),
+        to_version: String(toVersion),
+      })
+      return client.request<BriefVersionComparison>(
+        `/api/v1/projects/${projectId}/brief/compare?${searchParams.toString()}`,
+        {
+          method: 'GET',
+          signal,
+        },
+      )
+    },
+
+    restoreBriefVersion(
+      projectId: string,
+      versionRef: number | string,
+      payload?: BriefRestoreRequest,
+      signal?: AbortSignal,
+    ): Promise<BriefVersionDetail> {
+      const encodedRef = encodeURIComponent(String(versionRef))
+      return client.request<BriefVersionDetail>(
+        `/api/v1/projects/${projectId}/brief/versions/${encodedRef}/restore`,
+        {
+          method: 'POST',
+          body: payload ?? {},
+          signal,
+        },
+      )
+    },
+
     toggleDeliverable(
       projectId: string,
       deliverableId: string,
@@ -200,6 +298,173 @@ export function createBriefReadyApi(client: ApiClient) {
         {
           method: 'PATCH',
           body: payload,
+          signal,
+        },
+      )
+    },
+
+    uploadProjectDocument(
+      projectId: string,
+      file: File | Blob,
+      options?: {
+        filename?: string
+        onUploadProgress?: (percent: number) => void
+        signal?: AbortSignal
+        claimTokenOverride?: string | null
+      },
+    ): Promise<DocumentSummary> {
+      const formData = new FormData()
+      const resolvedName =
+        options?.filename ?? (file instanceof File ? file.name : 'document.pdf')
+      formData.append('file', file, resolvedName)
+      return client.request<DocumentSummary>(`/api/v1/projects/${projectId}/documents`, {
+        method: 'POST',
+        body: formData,
+        onUploadProgress: options?.onUploadProgress,
+        signal: options?.signal,
+        claimTokenOverride: options?.claimTokenOverride,
+      })
+    },
+
+    listProjectDocuments(
+      projectId: string,
+      signal?: AbortSignal,
+    ): Promise<DocumentListResponse> {
+      return client.request<DocumentListResponse>(`/api/v1/projects/${projectId}/documents`, {
+        method: 'GET',
+        signal,
+      })
+    },
+
+    getProjectDocumentStatus(
+      projectId: string,
+      documentId: string,
+      signal?: AbortSignal,
+    ): Promise<DocumentSummary> {
+      return client.request<DocumentSummary>(
+        `/api/v1/projects/${projectId}/documents/${documentId}`,
+        {
+          method: 'GET',
+          signal,
+        },
+      )
+    },
+
+    getProjectDocumentContent(
+      projectId: string,
+      documentId: string,
+      signal?: AbortSignal,
+    ): Promise<DocumentContentResponse> {
+      return client.request<DocumentContentResponse>(
+        `/api/v1/projects/${projectId}/documents/${documentId}/content`,
+        {
+          method: 'GET',
+          signal,
+        },
+      )
+    },
+
+    reprocessProjectDocument(
+      projectId: string,
+      documentId: string,
+      signal?: AbortSignal,
+    ): Promise<DocumentSummary> {
+      return client.request<DocumentSummary>(
+        `/api/v1/projects/${projectId}/documents/${documentId}/reprocess`,
+        {
+          method: 'POST',
+          signal,
+        },
+      )
+    },
+
+    deleteProjectDocument(
+      projectId: string,
+      documentId: string,
+      signal?: AbortSignal,
+    ): Promise<void> {
+      return client.request<void>(
+        `/api/v1/projects/${projectId}/documents/${documentId}`,
+        {
+          method: 'DELETE',
+          signal,
+        },
+      )
+    },
+
+    createShareLink(
+      projectId: string,
+      payload: ShareLinkCreateRequest,
+      signal?: AbortSignal,
+    ): Promise<ShareLinkCreateResponse> {
+      return client.request<ShareLinkCreateResponse>(
+        `/api/v1/projects/${projectId}/share-links`,
+        {
+          method: 'POST',
+          body: payload,
+          signal,
+        },
+      )
+    },
+
+    listShareLinks(
+      projectId: string,
+      signal?: AbortSignal,
+    ): Promise<ShareLinkListResponse> {
+      return client.request<ShareLinkListResponse>(
+        `/api/v1/projects/${projectId}/share-links`,
+        {
+          method: 'GET',
+          signal,
+        },
+      )
+    },
+
+    getShareLink(
+      projectId: string,
+      shareLinkId: string,
+      signal?: AbortSignal,
+    ): Promise<ShareLinkSummary> {
+      return client.request<ShareLinkSummary>(
+        `/api/v1/projects/${projectId}/share-links/${shareLinkId}`,
+        {
+          method: 'GET',
+          signal,
+        },
+      )
+    },
+
+    revokeShareLink(
+      projectId: string,
+      shareLinkId: string,
+      signal?: AbortSignal,
+    ): Promise<ShareLinkSummary> {
+      return client.request<ShareLinkSummary>(
+        `/api/v1/projects/${projectId}/share-links/${shareLinkId}/revoke`,
+        {
+          method: 'POST',
+          signal,
+        },
+      )
+    },
+
+    listProjectReviews(
+      projectId: string,
+      params: ListBriefVersionsParams = {},
+      signal?: AbortSignal,
+    ): Promise<OwnerReviewListResponse> {
+      const search = new URLSearchParams()
+      if (typeof params.limit === 'number') {
+        search.set('limit', String(params.limit))
+      }
+      if (typeof params.offset === 'number') {
+        search.set('offset', String(params.offset))
+      }
+      const suffix = search.toString() ? `?${search.toString()}` : ''
+      return client.request<OwnerReviewListResponse>(
+        `/api/v1/projects/${projectId}/reviews${suffix}`,
+        {
+          method: 'GET',
           signal,
         },
       )

@@ -1,12 +1,31 @@
 import { useState, type FormEvent } from 'react'
-import { Loader2, Sparkles, Zap } from 'lucide-react'
+import { FileText, Loader2, Sparkles, Zap } from 'lucide-react'
+import { DocumentUploadDropzone } from '@/features/documents/DocumentUploadDropzone'
+import type { DocumentUploadItemState } from '@/hooks/useProjectDocuments'
+import {
+  DOCUMENT_STATUS_META,
+  MAX_DOCUMENT_FILE_SIZE_BYTES,
+  MAX_DOCUMENTS_PER_PROJECT,
+  validateDocumentFileCandidate,
+} from '@/lib/document-helpers'
+import type { DocumentSummary } from '@/types'
 
 interface RequestInputViewProps {
   initialText?: string
   initialContext?: string | null
   activeProjectId?: string | null
   isGenerating: boolean
-  onSubmitNew: (payload: { original_text: string; project_context: string | null }) => Promise<void>
+  documents?: DocumentSummary[]
+  uploadItems?: DocumentUploadItemState[]
+  uploadBannerError?: string | null
+  uploadBannerNotice?: string | null
+  onClearUploadFeedback?: () => void
+  onUploadExistingFiles?: (files: File[]) => Promise<void>
+  onInspectDocument?: (documentId: string) => void
+  onSubmitNew: (
+    payload: { original_text: string; project_context: string | null },
+    stagedFiles?: File[],
+  ) => Promise<void>
   onRegenerateExisting?: (payload: {
     original_text: string
     project_context: string | null
@@ -22,12 +41,46 @@ export function RequestInputView({
   initialContext = null,
   activeProjectId = null,
   isGenerating,
+  documents = [],
+  uploadItems = [],
+  uploadBannerError = null,
+  uploadBannerNotice = null,
+  onClearUploadFeedback,
+  onUploadExistingFiles,
+  onInspectDocument,
   onSubmitNew,
   onRegenerateExisting,
 }: RequestInputViewProps) {
   const [originalText, setOriginalText] = useState(initialText)
   const [projectContext, setProjectContext] = useState(initialContext ?? '')
   const [validationError, setValidationError] = useState<string | null>(null)
+  const [stagedFiles, setStagedFiles] = useState<File[]>([])
+  const [stagedUploadError, setStagedUploadError] = useState<string | null>(null)
+
+  function handleSelectStagedFiles(picked: File[]) {
+    setStagedUploadError(null)
+    const next = [...stagedFiles]
+    for (const file of picked) {
+      if (next.length >= MAX_DOCUMENTS_PER_PROJECT) {
+        setStagedUploadError(
+          `Maximum of ${MAX_DOCUMENTS_PER_PROJECT} documents can be staged per project.`,
+        )
+        break
+      }
+      const check = validateDocumentFileCandidate(file, MAX_DOCUMENT_FILE_SIZE_BYTES)
+      if (!check.valid) {
+        setStagedUploadError(check.error)
+        continue
+      }
+      const isDup = next.some((item) => item.name === file.name && item.size === file.size)
+      if (isDup) {
+        setStagedUploadError(`"${file.name}" is already staged for upload.`)
+        continue
+      }
+      next.push(file)
+    }
+    setStagedFiles(next)
+  }
 
   async function submitRequest(updateCurrent: boolean) {
     const trimmedText = originalText.trim()
@@ -53,7 +106,10 @@ export function RequestInputView({
       await onRegenerateExisting(payload)
       return
     }
-    await onSubmitNew(payload)
+    const filesToSend = stagedFiles
+    setStagedFiles([])
+    setStagedUploadError(null)
+    await onSubmitNew(payload, filesToSend)
   }
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
@@ -139,6 +195,66 @@ export function RequestInputView({
             className="w-full rounded-[8px] border border-outline bg-ivory px-4 py-2.5 text-[14px] leading-[20px] text-ink placeholder:text-ink-muted/70 transition-colors focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
           />
         </label>
+
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-ink">
+              Client Supporting Documents (optional · PDF / DOCX)
+            </span>
+            {activeProjectId && documents.length > 0 ? (
+              <span className="text-[12px] text-ink-muted">
+                {documents.filter((d) => d.extraction_status === 'COMPLETED').length} ready for analysis
+              </span>
+            ) : null}
+          </div>
+
+          {activeProjectId && onUploadExistingFiles ? (
+            <div className="space-y-2.5">
+              <DocumentUploadDropzone
+                disabled={isGenerating}
+                existingCount={documents.length}
+                uploadItems={uploadItems}
+                bannerError={uploadBannerError}
+                bannerNotice={uploadBannerNotice}
+                onClearFeedback={onClearUploadFeedback}
+                onFilesSelected={onUploadExistingFiles}
+                compact
+              />
+              {documents.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {documents.map((doc) => {
+                    const meta = DOCUMENT_STATUS_META[doc.extraction_status]
+                    return (
+                      <button
+                        key={doc.id}
+                        type="button"
+                        onClick={() => onInspectDocument?.(doc.id)}
+                        className="inline-flex items-center gap-1.5 rounded-[6px] border border-outline bg-ivory-high px-2.5 py-1 text-[11px] font-medium text-ink transition-colors hover:border-champagne"
+                      >
+                        <FileText className="size-3 text-terracotta" aria-hidden="true" />
+                        <span className="max-w-[180px] truncate">{doc.filename}</span>
+                        <span className="text-ink-muted">· {meta.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <DocumentUploadDropzone
+              disabled={isGenerating}
+              existingCount={stagedFiles.length}
+              bannerError={stagedUploadError}
+              onClearFeedback={() => setStagedUploadError(null)}
+              onFilesSelected={handleSelectStagedFiles}
+              stagedFiles={stagedFiles}
+              onRemoveStagedFile={(idx) =>
+                setStagedFiles((prev) => prev.filter((_, i) => i !== idx))
+              }
+              compact
+            />
+          )}
+        </div>
 
         {validationError ? (
           <p role="alert" className="text-[13px] font-medium text-crimson">

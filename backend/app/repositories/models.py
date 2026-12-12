@@ -17,12 +17,34 @@ from app.schemas.output_models import (
 from app.schemas.requirement import Requirement, RequirementStatus
 
 ProjectStatus = Literal["DRAFT", "ANALYZED", "IN_CLARIFICATION", "BRIEF_READY", "ARCHIVED"]
-BriefSourceType = Literal["AI_GENERATED", "USER_EDITED"]
+BriefSourceType = Literal["AI_GENERATED", "USER_EDITED", "CLARIFICATION_SYNC", "RESTORED"]
+DocumentFormat = Literal["PDF", "DOCX"]
+DocumentExtractionStatus = Literal[
+    "PENDING",
+    "PROCESSING",
+    "COMPLETED",
+    "FAILED",
+    "OCR_REQUIRED",
+    "UNSUPPORTED",
+]
+ApprovalStatus = Literal["NONE", "PENDING_REVIEW", "APPROVED", "CHANGES_REQUESTED"]
+ReviewDecision = Literal["APPROVED", "CHANGES_REQUESTED"]
+ShareLinkStatus = Literal["ACTIVE", "EXPIRED", "REVOKED"]
 
 VALID_PROJECT_STATUSES: frozenset[str] = frozenset(
     {"DRAFT", "ANALYZED", "IN_CLARIFICATION", "BRIEF_READY", "ARCHIVED"}
 )
-VALID_BRIEF_SOURCE_TYPES: frozenset[str] = frozenset({"AI_GENERATED", "USER_EDITED"})
+VALID_BRIEF_SOURCE_TYPES: frozenset[str] = frozenset(
+    {"AI_GENERATED", "USER_EDITED", "CLARIFICATION_SYNC", "RESTORED"}
+)
+VALID_DOCUMENT_FORMATS: frozenset[str] = frozenset({"PDF", "DOCX"})
+VALID_DOCUMENT_EXTRACTION_STATUSES: frozenset[str] = frozenset(
+    {"PENDING", "PROCESSING", "COMPLETED", "FAILED", "OCR_REQUIRED", "UNSUPPORTED"}
+)
+VALID_APPROVAL_STATUSES: frozenset[str] = frozenset(
+    {"NONE", "PENDING_REVIEW", "APPROVED", "CHANGES_REQUESTED"}
+)
+VALID_REVIEW_DECISIONS: frozenset[str] = frozenset({"APPROVED", "CHANGES_REQUESTED"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +71,7 @@ class ProjectRecord:
     status: ProjectStatus
     created_at: datetime
     updated_at: datetime
+    approval_status: ApprovalStatus = "NONE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +90,10 @@ class RequirementRecord:
     display_order: int
     created_at: datetime
     updated_at: datetime
+    source_document_id: UUID | None = None
+    source_page: int | None = None
+    source_label: str | None = None
+    is_inferred: bool = False
 
     def to_schema(self) -> Requirement:
         """Convert persisted record into API Requirement schema."""
@@ -77,6 +104,10 @@ class RequirementRecord:
             status=self.status,
             source_text=self.source_text,
             clarification_needed=self.clarification_needed,
+            source_document_id=self.source_document_id,
+            source_page=self.source_page,
+            source_label=self.source_label,
+            is_inferred=self.is_inferred,
         )
 
 
@@ -171,6 +202,8 @@ class ProjectBriefRecord:
     assumptions: list[str]
     created_at: datetime
     updated_at: datetime
+    revision_note: str | None = None
+    restored_from_version: int | None = None
 
     def to_schema(self) -> ProjectBrief:
         """Convert persisted record into API ProjectBrief schema."""
@@ -215,3 +248,173 @@ class DeliverableRecord:
             completed=self.completed,
             related_requirement_ids=list(self.related_requirement_ids),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectBriefVersionRecord:
+    """Persisted immutable snapshot row from public.project_brief_versions."""
+
+    id: UUID
+    project_id: UUID
+    project_brief_id: UUID
+    analysis_run_id: UUID | None
+    version_number: int
+    change_source: BriefSourceType
+    change_reason: str | None
+    restored_from_version: int | None
+    content_hash: str
+    brief_snapshot: dict[str, Any]
+    requirements_snapshot: list[dict[str, Any]]
+    clarifications_snapshot: list[dict[str, Any]]
+    deliverables_snapshot: list[dict[str, Any]]
+    created_at: datetime
+
+    def to_brief_schema(self) -> ProjectBrief:
+        """Reconstruct typed ProjectBrief from stored brief_snapshot JSONB."""
+        return ProjectBrief.model_validate(self.brief_snapshot)
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentPageSegmentRecord:
+    """Extracted page or section segment from an uploaded document."""
+
+    page: int
+    label: str
+    text: str
+    char_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectDocumentRecord:
+    """Persisted row from public.project_documents (storage_key stays internal)."""
+
+    id: UUID
+    project_id: UUID
+    analysis_run_id: UUID | None
+    filename: str
+    mime_type: str
+    file_format: DocumentFormat
+    file_size_bytes: int
+    page_count: int | None
+    extracted_char_count: int
+    extraction_status: DocumentExtractionStatus
+    storage_key: str | None
+    content_sha256: str | None
+    extracted_text: str | None
+    page_segments: list[DocumentPageSegmentRecord]
+    error_code: str | None
+    error_message: str | None
+    processed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectShareLinkRecord:
+    """Persisted row from public.project_share_links (token_hash never exposed)."""
+
+    id: UUID
+    project_id: UUID
+    label: str | None
+    allow_clarifications: bool
+    is_active: bool
+    expires_at: datetime
+    revoked_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+    def derive_status(self, *, now: datetime) -> ShareLinkStatus:
+        """Compute clean status label from revocation, active flag, and expiry."""
+        if not self.is_active or self.revoked_at is not None:
+            return "REVOKED"
+        if self.expires_at <= now:
+            return "EXPIRED"
+        return "ACTIVE"
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectBriefReviewRecord:
+    """Persisted immutable row from public.project_brief_reviews (owner view)."""
+
+    id: UUID
+    project_id: UUID
+    project_brief_id: UUID
+    share_link_id: UUID | None
+    brief_version: int
+    decision: ReviewDecision
+    reviewer_name: str
+    reviewer_email: str | None
+    feedback: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SharedProjectContextRecord:
+    """Output of SECURITY DEFINER public.get_shared_project_context()."""
+
+    project_id: UUID
+    title: str
+    approval_status: ApprovalStatus
+    allow_clarifications: bool
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SharedBriefRecord:
+    """Output of SECURITY DEFINER public.get_shared_current_brief()."""
+
+    id: UUID
+    version: int
+    source_type: BriefSourceType
+    title: str
+    summary: str
+    objectives: list[str]
+    scope_in: list[str]
+    scope_out: list[str]
+    target_users: list[str]
+    constraints: list[str]
+    assumptions: list[str]
+    revision_note: str | None
+    restored_from_version: int | None
+    created_at: datetime
+    updated_at: datetime
+
+    def to_schema(self) -> ProjectBrief:
+        return ProjectBrief(
+            title=self.title,
+            summary=self.summary,
+            objectives=list(self.objectives),
+            scope_in=list(self.scope_in),
+            scope_out=list(self.scope_out),
+            target_users=list(self.target_users),
+            constraints=list(self.constraints),
+            assumptions=list(self.assumptions),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SharedClarificationRecord:
+    """Output of SECURITY DEFINER public.list_shared_clarifications() / answer RPC."""
+
+    id: UUID
+    question_code: str
+    question: str
+    priority: ClarificationPriority
+    reason: str
+    answered: bool
+    answer: str | None
+    answered_at: datetime | None
+    display_order: int
+
+
+@dataclass(frozen=True, slots=True)
+class SharedReviewRecord:
+    """Output of SECURITY DEFINER public.list_shared_brief_reviews() / submit RPC (no email)."""
+
+    id: UUID
+    project_brief_id: UUID
+    brief_version: int
+    decision: ReviewDecision
+    reviewer_name: str
+    feedback: str | None
+    created_at: datetime

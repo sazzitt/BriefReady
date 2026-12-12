@@ -1,11 +1,13 @@
 """Service layer for client request analysis."""
 
+import inspect
 import logging
+from collections.abc import Sequence
 
 from app.core.config import settings
 from app.core.exceptions import ServiceUnavailableError
 from app.schemas.analysis import AnalysisResponse
-from app.schemas.requirement import ClientRequest
+from app.schemas.requirement import ClientRequest, DocumentAnalysisContext
 from app.services.ai_analyzer import BaseAIAnalyzer
 from app.services.groq_analyzer import GroqAIAnalyzer
 
@@ -20,12 +22,23 @@ class AnalysisService:
     def __init__(self, analyzer: BaseAIAnalyzer | None = None) -> None:
         self._analyzer = analyzer
 
-    async def analyze_client_request(self, request: ClientRequest) -> AnalysisResponse:
+    async def analyze_client_request(
+        self,
+        request: ClientRequest,
+        *,
+        document_contexts: Sequence[DocumentAnalysisContext] | None = None,
+    ) -> AnalysisResponse:
         """Analyze a validated client request using the configured AI engine."""
         if self._analyzer is None:
             raise ServiceUnavailableError(
                 message="AI analysis engine is not configured yet. Please try again once AI integration is enabled.",
             )
+        if document_contexts:
+            sig = inspect.signature(self._analyzer.analyze_request)
+            if "document_contexts" in sig.parameters:
+                return await self._analyzer.analyze_request(
+                    request, document_contexts=document_contexts
+                )
         return await self._analyzer.analyze_request(request)
 
 

@@ -1,4 +1,5 @@
 import type {
+  DocumentSummary,
   PersistedBrief,
   PersistedClarificationItem,
   PersistedDeliverableItem,
@@ -87,6 +88,16 @@ export function applyUpdatedDeliverable(
     deliverables: workspace.deliverables.map((item) =>
       item.db_id === updated.db_id ? updated : item,
     ),
+  }
+}
+
+export function applyUpdatedDocuments(
+  workspace: ProjectWorkspace,
+  documents: DocumentSummary[],
+): ProjectWorkspace {
+  return {
+    ...workspace,
+    documents,
   }
 }
 

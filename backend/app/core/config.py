@@ -50,6 +50,7 @@ class Settings(BaseSettings):
             "Accept",
             "Authorization",
             "X-Claim-Token",
+            "X-Share-Token",
         ],
         description="HTTP request headers permitted for CORS requests.",
     )
@@ -73,6 +74,86 @@ class Settings(BaseSettings):
         gt=0.0,
         le=300.0,
         description="Timeout in seconds for Groq API requests.",
+    )
+
+    # Client document upload, extraction, and private storage limits
+    document_max_file_size_bytes: int = Field(
+        default=10_485_760,
+        ge=1024,
+        le=26_214_400,
+        description="Maximum permitted uploaded document size in bytes (10 MB default, 25 MB DB cap).",
+    )
+    document_max_extracted_chars: int = Field(
+        default=100_000,
+        ge=1000,
+        le=500_000,
+        description="Maximum number of extracted characters retained per uploaded document.",
+    )
+    document_max_ai_context_chars: int = Field(
+        default=40_000,
+        ge=2000,
+        le=200_000,
+        description="Maximum combined extracted document text budget included in AI analysis prompts.",
+    )
+    document_max_pages: int = Field(
+        default=200,
+        ge=1,
+        le=2000,
+        description="Maximum number of PDF pages parsed for a single uploaded document.",
+    )
+    document_max_per_project: int = Field(
+        default=10,
+        ge=1,
+        le=50,
+        description="Maximum number of uploaded documents allowed per project.",
+    )
+    document_upload_rate_limit_count: int = Field(
+        default=20,
+        ge=1,
+        le=1000,
+        description="Maximum document upload or reprocess attempts per actor per window.",
+    )
+    document_upload_rate_limit_window_seconds: int = Field(
+        default=60,
+        ge=1,
+        le=3600,
+        description="Sliding window duration in seconds for document upload rate limiting.",
+    )
+    document_storage_dir: str | None = Field(
+        default=None,
+        description="Private filesystem root for uploaded client documents (never served publicly).",
+    )
+
+    # Shareable client review & approval configuration
+    share_link_default_ttl_days: int = Field(
+        default=14,
+        ge=1,
+        le=90,
+        description="Default expiration window in days for newly created client share links.",
+    )
+    share_link_max_ttl_days: int = Field(
+        default=90,
+        ge=1,
+        le=365,
+        description="Maximum allowed expiration window in days for client share links.",
+    )
+    share_link_max_per_project: int = Field(
+        default=20,
+        ge=1,
+        le=100,
+        description="Maximum number of share links per project.",
+    )
+    public_review_rate_limit_count: int = Field(
+        default=60,
+        ge=1,
+        le=2000,
+        description="Maximum public shared-review requests per client IP/token window.",
+    )
+    public_review_rate_limit_window_seconds: int = Field(
+        default=60,
+        ge=1,
+        le=3600,
+        description="Sliding window duration in seconds for public client review rate limiting.",
     )
 
     # Supabase PostgreSQL / asyncpg connection pool configuration

@@ -1,8 +1,10 @@
 """End-to-end BriefReady pipeline orchestration service."""
 
 import asyncio
+import inspect
 import logging
 import re
+from collections.abc import Sequence
 
 from fastapi import Depends
 
@@ -15,7 +17,7 @@ from app.schemas.generation import (
     ProjectBriefRequest,
 )
 from app.schemas.output_models import ClarificationQuestion, DeliverableItem, ProjectBrief
-from app.schemas.requirement import ClientRequest, RequirementStatus
+from app.schemas.requirement import ClientRequest, DocumentAnalysisContext, RequirementStatus
 from app.services.analysis_service import AnalysisService, get_analysis_service
 from app.services.brief_service import BriefService, get_brief_service
 from app.services.clarification_service import ClarificationService, get_clarification_service
@@ -155,10 +157,21 @@ class PipelineService:
     async def run_pipeline(
         self,
         request: ClientRequest,
+        *,
+        document_contexts: Sequence[DocumentAnalysisContext] | None = None,
     ) -> BriefReadyPipelineResponse:
         """Execute the full BriefReady generation workflow for a client request."""
         # Step 1: Requirement extraction and classification
-        analysis = await self._analysis_service.analyze_client_request(request)
+        if document_contexts:
+            sig = inspect.signature(self._analysis_service.analyze_client_request)
+            if "document_contexts" in sig.parameters:
+                analysis = await self._analysis_service.analyze_client_request(
+                    request, document_contexts=document_contexts
+                )
+            else:
+                analysis = await self._analysis_service.analyze_client_request(request)
+        else:
+            analysis = await self._analysis_service.analyze_client_request(request)
 
         # Step 2: Generate clarifications and ProjectBrief concurrently
         clarifications_task = self._clarification_service.generate_clarifications(

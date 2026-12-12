@@ -8,7 +8,7 @@ from fastapi import Depends, Header
 
 from app.core.auth import SupabaseJWTVerifier, VerifiedJWTClaims, get_jwt_verifier
 from app.core.exceptions import UnauthorizedError
-from app.db.context import hash_claim_token
+from app.db.context import hash_claim_token, hash_share_token
 from app.repositories import DbActor, UserRecord, UsersRepository
 
 
@@ -141,3 +141,20 @@ async def get_actor_context(
             message="Provide a valid Authorization bearer token or X-Claim-Token header.",
         )
     return context
+
+
+def extract_share_token_hash(x_share_token: str | None) -> str:
+    """Validate non-empty X-Share-Token header format and return its SHA-256 hex digest."""
+    if x_share_token is None:
+        raise UnauthorizedError(message="Share review token header is required.")
+    trimmed = x_share_token.strip()
+    if not trimmed or len(trimmed) > 512:
+        raise UnauthorizedError(message="Invalid share review token header.")
+    return hash_share_token(trimmed)
+
+
+async def get_share_token_hash(
+    x_share_token: str | None = Header(default=None),
+) -> str:
+    """FastAPI dependency extracting and hashing X-Share-Token without logging raw tokens."""
+    return extract_share_token_hash(x_share_token)

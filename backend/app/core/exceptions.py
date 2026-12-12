@@ -154,6 +154,38 @@ class ConflictError(AppException):
         )
 
 
+class DocumentValidationError(AppException):
+    """Raised when an uploaded document fails format, signature, or content validation."""
+
+    def __init__(
+        self,
+        message: str = "Invalid or unsupported document upload.",
+        details: list[dict[str, object]] | None = None,
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="INVALID_DOCUMENT",
+            message=message,
+            details=details,
+        )
+
+
+class PayloadTooLargeError(AppException):
+    """Raised when an uploaded file exceeds configured maximum byte limits."""
+
+    def __init__(
+        self,
+        message: str = "Uploaded file exceeds maximum allowed size.",
+        details: list[dict[str, object]] | None = None,
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            code="PAYLOAD_TOO_LARGE",
+            message=message,
+            details=details,
+        )
+
+
 def _error_json_response(
     *,
     status_code: int,

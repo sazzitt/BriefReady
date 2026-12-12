@@ -47,10 +47,12 @@ export interface ApiClientConfig {
 export interface ApiRequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: unknown
+  headers?: Record<string, string>
   claimTokenOverride?: string | null
   includeAuth?: boolean
   includeClaimToken?: boolean
   signal?: AbortSignal
+  onUploadProgress?: (percent: number) => void
 }
 
 function isErrorResponsePayload(value: unknown): value is ErrorResponse {
@@ -88,9 +90,13 @@ export function createApiClient(config: ApiClientConfig) {
   ): Promise<{ response: Response; accessTokenUsed: string | null }> {
     const headers: Record<string, string> = {
       Accept: 'application/json',
+      ...(options.headers ?? {}),
     }
 
-    if (options.body !== undefined) {
+    const isFormDataBody =
+      typeof FormData !== 'undefined' && options.body instanceof FormData
+
+    if (options.body !== undefined && !isFormDataBody) {
       headers['Content-Type'] = 'application/json'
     }
 
@@ -120,15 +126,79 @@ export function createApiClient(config: ApiClientConfig) {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`
     const url = `${baseUrl}${normalizedPath}`
 
+    if (
+      isFormDataBody &&
+      options.onUploadProgress &&
+      typeof XMLHttpRequest !== 'undefined' &&
+      !config.fetchImpl
+    ) {
+      const xhrResponse = await new Promise<Response>((resolve, reject) => {
+        const xhr = new XMLHttpRequest()
+        xhr.open(options.method ?? 'POST', url, true)
+        for (const [key, val] of Object.entries(headers)) {
+          xhr.setRequestHeader(key, val)
+        }
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable && event.total > 0) {
+            const pct = Math.min(100, Math.round((event.loaded / event.total) * 100))
+            options.onUploadProgress?.(pct)
+          }
+        }
+        xhr.onload = () => {
+          const responseBody = xhr.status === 204 ? null : (xhr.responseText ?? '')
+          resolve(new Response(responseBody, { status: xhr.status }))
+        }
+        xhr.onerror = () => {
+          reject(new Error('Network request failed during upload.'))
+        }
+        xhr.onabort = () => {
+          reject(new DOMException('Upload aborted', 'AbortError'))
+        }
+        const abortHandler = () => xhr.abort()
+        if (options.signal) {
+          if (options.signal.aborted) {
+            xhr.abort()
+            return
+          }
+          options.signal.addEventListener('abort', abortHandler, { once: true })
+        }
+        xhr.send(options.body as FormData)
+      }).catch((err: unknown) => {
+        const message =
+          err instanceof Error && err.message
+            ? `Network request failed: ${err.message}`
+            : 'Network request failed while uploading document.'
+        throw new BriefReadyApiError({
+          status: 0,
+          code: 'NETWORK_ERROR',
+          message,
+        })
+      })
+      return { response: xhrResponse, accessTokenUsed }
+    }
+
     let response: Response
     try {
+      const serializedBody =
+        options.body === undefined
+          ? undefined
+          : isFormDataBody
+            ? (options.body as FormData)
+            : JSON.stringify(options.body)
+
       response = await fetchFn(url, {
         method: options.method ?? 'GET',
         headers,
-        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        body: serializedBody,
         signal: options.signal,
       })
     } catch (err) {
+      if (
+        options.signal?.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        throw err
+      }
       const message =
         err instanceof Error && err.message
           ? `Network request failed: ${err.message}`

@@ -11,11 +11,17 @@ import asyncpg
 
 from app.db.context import validate_claim_token_hash
 from app.repositories._base import DbActor, scoped_connection
-from app.repositories.models import ProjectRecord, ProjectStatus, VALID_PROJECT_STATUSES
+from app.repositories.models import (
+    ApprovalStatus,
+    ProjectRecord,
+    ProjectStatus,
+    VALID_APPROVAL_STATUSES,
+    VALID_PROJECT_STATUSES,
+)
 
 _PROJECT_COLUMNS = (
     "id, user_id, claim_expires_at, title, original_text, "
-    "project_context, status, created_at, updated_at"
+    "project_context, status, approval_status, created_at, updated_at"
 )
 
 _UNSET = object()
@@ -26,6 +32,12 @@ def _validate_status(status: str) -> ProjectStatus:
     if status not in VALID_PROJECT_STATUSES:
         raise ValueError(f"Unsupported project status: {status!r}")
     return status  # type: ignore[return-value]
+
+
+def _validate_approval_status(approval_status: str) -> ApprovalStatus:
+    if approval_status not in VALID_APPROVAL_STATUSES:
+        raise ValueError(f"Unsupported project approval status: {approval_status!r}")
+    return approval_status  # type: ignore[return-value]
 
 
 def _normalize_required_text(value: str, *, field_name: str, max_length: int) -> str:
@@ -59,6 +71,7 @@ def _row_to_project(row: Mapping[str, Any]) -> ProjectRecord:
         original_text=row["original_text"],
         project_context=row["project_context"],
         status=row["status"],
+        approval_status=row.get("approval_status") or "NONE",
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
@@ -216,6 +229,7 @@ class ProjectsRepository:
         original_text: str | object = _UNSET,
         project_context: str | None | object = _UNSET,
         status: ProjectStatus | object = _UNSET,
+        approval_status: ApprovalStatus | object = _UNSET,
         connection: asyncpg.Connection | None = None,
     ) -> ProjectRecord | None:
         """Update permitted mutable columns on public.projects (respecting column grants)."""
@@ -244,6 +258,10 @@ class ProjectsRepository:
             valid_status = _validate_status(status)  # type: ignore[arg-type]
             params.append(valid_status)
             assignments.append(f"status = ${len(params)}")
+        if approval_status is not _UNSET:
+            valid_approval = _validate_approval_status(approval_status)  # type: ignore[arg-type]
+            params.append(valid_approval)
+            assignments.append(f"approval_status = ${len(params)}")
 
         if not assignments:
             return await self.get_by_id(actor, project_id, connection=connection)

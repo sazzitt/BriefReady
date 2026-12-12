@@ -18,6 +18,7 @@ from app.main import app
 from app.repositories import (
     AnalysisRunsRepository,
     BriefsRepository,
+    BriefVersionsRepository,
     ClarificationsRepository,
     DeliverablesRepository,
     ProjectsRepository,
@@ -127,6 +128,7 @@ class _InMemoryStore:
         self.requirements: dict[UUID, list[object]] = {}
         self.clarifications: dict[UUID, dict[UUID, object]] = {}
         self.briefs: dict[UUID, list[object]] = {}
+        self.brief_versions: dict[UUID, list[object]] = {}
         self.deliverables: dict[UUID, list[object]] = {}
 
     def owns(self, project_id: UUID, actor) -> dict[str, object] | None:
@@ -146,6 +148,7 @@ def _build_in_memory_repositories(store: _InMemoryStore):
         ClarificationRecord,
         DeliverableRecord,
         ProjectBriefRecord,
+        ProjectBriefVersionRecord,
         ProjectRecord,
         RequirementRecord,
     )
@@ -385,7 +388,18 @@ def _build_in_memory_repositories(store: _InMemoryStore):
             return updated
 
     class _BriefsRepo(BriefsRepository):
-        async def create_version(self, actor, *, project_id, brief, analysis_run_id=None, source_type="AI_GENERATED", connection=None):
+        async def create_version(
+            self,
+            actor,
+            *,
+            project_id,
+            brief,
+            analysis_run_id=None,
+            source_type="AI_GENERATED",
+            revision_note=None,
+            restored_from_version=None,
+            connection=None,
+        ):
             if store.owns(project_id, actor) is None:
                 from app.core.exceptions import NotFoundError
 
@@ -401,6 +415,8 @@ def _build_in_memory_repositories(store: _InMemoryStore):
                 version=len(versions) + 1,
                 is_current=True,
                 source_type=source_type,  # type: ignore[arg-type]
+                revision_note=revision_note,
+                restored_from_version=restored_from_version,
                 title=brief.title,
                 summary=brief.summary,
                 objectives=list(brief.objectives),
@@ -420,6 +436,91 @@ def _build_in_memory_repositories(store: _InMemoryStore):
                 if rec.is_current:
                     return rec
             return None
+
+        async def get_by_id(self, actor, project_id, brief_id, *, connection=None):
+            for rec in store.briefs.get(project_id, []):
+                if rec.id == brief_id:
+                    return rec
+            return None
+
+        async def get_by_version(self, actor, project_id, version, *, connection=None):
+            for rec in store.briefs.get(project_id, []):
+                if rec.version == version:
+                    return rec
+            return None
+
+        async def list_versions_for_project(self, actor, project_id, *, connection=None):
+            return sorted(store.briefs.get(project_id, []), key=lambda b: b.version, reverse=True)
+
+    class _BriefVersionsRepo(BriefVersionsRepository):
+        async def create_snapshot(
+            self,
+            actor,
+            *,
+            project_id,
+            project_brief_id,
+            analysis_run_id,
+            version_number,
+            change_source,
+            change_reason,
+            restored_from_version,
+            content_hash,
+            brief_snapshot,
+            requirements_snapshot,
+            clarifications_snapshot,
+            deliverables_snapshot,
+            connection=None,
+        ):
+            if store.owns(project_id, actor) is None:
+                from app.core.exceptions import NotFoundError
+
+                raise NotFoundError(message="Project not found.")
+            rec = ProjectBriefVersionRecord(
+                id=uuid4(),
+                project_id=project_id,
+                project_brief_id=project_brief_id,
+                analysis_run_id=analysis_run_id,
+                version_number=version_number,
+                change_source=change_source,
+                change_reason=change_reason,
+                restored_from_version=restored_from_version,
+                content_hash=content_hash,
+                brief_snapshot=dict(brief_snapshot),
+                requirements_snapshot=list(requirements_snapshot),
+                clarifications_snapshot=list(clarifications_snapshot),
+                deliverables_snapshot=list(deliverables_snapshot),
+                created_at=_now(),
+            )
+            store.brief_versions.setdefault(project_id, []).append(rec)
+            return rec
+
+        async def get_latest_for_project(self, actor, project_id, *, connection=None):
+            items = store.brief_versions.get(project_id, [])
+            return max(items, key=lambda item: item.version_number) if items else None
+
+        async def get_by_version_number(self, actor, project_id, version_number, *, connection=None):
+            for item in store.brief_versions.get(project_id, []):
+                if item.version_number == version_number:
+                    return item
+            return None
+
+        async def get_by_id(self, actor, project_id, identifier, *, connection=None):
+            for item in store.brief_versions.get(project_id, []):
+                if item.id == identifier or item.project_brief_id == identifier:
+                    return item
+            return None
+
+        async def get_pair_by_versions(self, actor, project_id, from_version, to_version, *, connection=None):
+            by_v = {item.version_number: item for item in store.brief_versions.get(project_id, [])}
+            return by_v.get(from_version), by_v.get(to_version)
+
+        async def list_for_project(self, actor, project_id, *, limit=20, offset=0, connection=None):
+            ordered = sorted(
+                store.brief_versions.get(project_id, []),
+                key=lambda item: item.version_number,
+                reverse=True,
+            )
+            return ordered[offset : offset + limit], len(ordered)
 
     class _DeliverablesRepo(DeliverablesRepository):
         async def replace_active_deliverables(self, actor, *, project_id, deliverables, project_brief_id=None, requirement_id_by_code=None, connection=None):
@@ -471,6 +572,7 @@ def _build_in_memory_repositories(store: _InMemoryStore):
         _ClarificationsRepo(),
         _BriefsRepo(),
         _DeliverablesRepo(),
+        _BriefVersionsRepo(),
     )
 
 
@@ -541,6 +643,7 @@ def projects_client(monkeypatch: pytest.MonkeyPatch):
         clarifications_repo=repos[3],
         briefs_repo=repos[4],
         deliverables_repo=repos[5],
+        brief_versions_repo=repos[6],
     )
 
     app.dependency_overrides[get_verifier_dependency] = lambda: _FakeVerifier()

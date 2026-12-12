@@ -12,10 +12,30 @@ from app.repositories._base import DbActor, scoped_connection
 from app.repositories.models import RequirementRecord
 from app.schemas.requirement import Requirement, RequirementStatus
 
-_REQ_COLUMNS = (
+_BASE_REQ_COLUMNS = (
     "id, project_id, analysis_run_id, req_code, title, description, "
     "status, source_text, clarification_needed, display_order, created_at, updated_at"
 )
+_DOC_REQ_COLUMNS = (
+    "id, project_id, analysis_run_id, req_code, title, description, "
+    "status, source_text, clarification_needed, display_order, "
+    "source_document_id, source_page, source_label, is_inferred, created_at, updated_at"
+)
+
+
+async def _supports_document_attribution(conn: asyncpg.Connection) -> bool:
+    """Detect whether Task 4 attribution columns exist on real PostgreSQL connections."""
+    if not hasattr(conn, "get_server_pid"):
+        return True
+    has_col = await conn.fetchval(
+        "SELECT EXISTS ("
+        "SELECT 1 FROM pg_catalog.pg_attribute "
+        "WHERE attrelid = 'public.requirements'::regclass "
+        "AND attname = 'source_document_id' "
+        "AND NOT attisdropped"
+        ")"
+    )
+    return bool(has_col)
 
 
 def _row_to_requirement(row: Mapping[str, Any]) -> RequirementRecord:
@@ -30,6 +50,10 @@ def _row_to_requirement(row: Mapping[str, Any]) -> RequirementRecord:
         source_text=row["source_text"],
         clarification_needed=row["clarification_needed"],
         display_order=row["display_order"],
+        source_document_id=row.get("source_document_id"),
+        source_page=row.get("source_page"),
+        source_label=row.get("source_label"),
+        is_inferred=bool(row.get("is_inferred", False)),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
@@ -56,35 +80,77 @@ class RequirementsRepository:
 
         records: list[RequirementRecord] = []
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            has_doc_cols = await _supports_document_attribution(conn)
             for idx, item in enumerate(requirements):
-                source_text = None if item.status == RequirementStatus.MISSING else item.source_text
+                is_missing = item.status == RequirementStatus.MISSING
+                source_text = None if is_missing else item.source_text
                 clarification_needed = item.status != RequirementStatus.CONFIRMED
-                row = await conn.fetchrow(
-                    f"""
-                    INSERT INTO public.requirements (
+                if has_doc_cols:
+                    source_document_id = None if is_missing else item.source_document_id
+                    source_page = None if is_missing else item.source_page
+                    source_label = item.source_label
+                    is_inferred = True if is_missing else item.is_inferred
+                    row = await conn.fetchrow(
+                        f"""
+                        INSERT INTO public.requirements (
+                            project_id,
+                            analysis_run_id,
+                            req_code,
+                            title,
+                            description,
+                            status,
+                            source_text,
+                            clarification_needed,
+                            display_order,
+                            source_document_id,
+                            source_page,
+                            source_label,
+                            is_inferred
+                        )
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                        RETURNING {_DOC_REQ_COLUMNS}
+                        """.strip(),
                         project_id,
                         analysis_run_id,
-                        req_code,
-                        title,
-                        description,
-                        status,
+                        item.id,
+                        item.title,
+                        item.description,
+                        item.status.value,
                         source_text,
                         clarification_needed,
-                        display_order
+                        idx,
+                        source_document_id,
+                        source_page,
+                        source_label,
+                        is_inferred,
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                    RETURNING {_REQ_COLUMNS}
-                    """.strip(),
-                    project_id,
-                    analysis_run_id,
-                    item.id,
-                    item.title,
-                    item.description,
-                    item.status.value,
-                    source_text,
-                    clarification_needed,
-                    idx,
-                )
+                else:
+                    row = await conn.fetchrow(
+                        f"""
+                        INSERT INTO public.requirements (
+                            project_id,
+                            analysis_run_id,
+                            req_code,
+                            title,
+                            description,
+                            status,
+                            source_text,
+                            clarification_needed,
+                            display_order
+                        )
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                        RETURNING {_BASE_REQ_COLUMNS}
+                        """.strip(),
+                        project_id,
+                        analysis_run_id,
+                        item.id,
+                        item.title,
+                        item.description,
+                        item.status.value,
+                        source_text,
+                        clarification_needed,
+                        idx,
+                    )
                 assert row is not None
                 records.append(_row_to_requirement(row))
         return records
@@ -99,11 +165,46 @@ class RequirementsRepository:
     ) -> list[RequirementRecord]:
         """List all requirements for an analysis run in display_order."""
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            cols = (
+                _DOC_REQ_COLUMNS
+                if await _supports_document_attribution(conn)
+                else _BASE_REQ_COLUMNS
+            )
             rows = await conn.fetch(
-                f"SELECT {_REQ_COLUMNS} FROM public.requirements "
+                f"SELECT {cols} FROM public.requirements "
                 "WHERE project_id = $1 AND analysis_run_id = $2 "
                 "ORDER BY display_order ASC, created_at ASC",
                 project_id,
                 analysis_run_id,
             )
+        return [_row_to_requirement(row) for row in rows]
+
+    async def list_for_document(
+        self,
+        actor: DbActor,
+        *,
+        project_id: UUID,
+        document_id: UUID,
+        analysis_run_id: UUID | None = None,
+        connection: asyncpg.Connection | None = None,
+    ) -> list[RequirementRecord]:
+        """List requirements attributed to a specific project document."""
+        async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            if analysis_run_id is not None:
+                rows = await conn.fetch(
+                    f"SELECT {_DOC_REQ_COLUMNS} FROM public.requirements "
+                    "WHERE project_id = $1 AND analysis_run_id = $2 AND source_document_id = $3 "
+                    "ORDER BY display_order ASC, created_at ASC",
+                    project_id,
+                    analysis_run_id,
+                    document_id,
+                )
+            else:
+                rows = await conn.fetch(
+                    f"SELECT {_DOC_REQ_COLUMNS} FROM public.requirements "
+                    "WHERE project_id = $1 AND source_document_id = $2 "
+                    "ORDER BY created_at DESC, display_order ASC",
+                    project_id,
+                    document_id,
+                )
         return [_row_to_requirement(row) for row in rows]

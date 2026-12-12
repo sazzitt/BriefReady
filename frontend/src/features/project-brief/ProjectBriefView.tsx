@@ -1,16 +1,21 @@
-import { useState, type FormEvent } from 'react'
-import { Check, Copy, Download, Edit3, Info, Loader2, RefreshCw, Save, X } from 'lucide-react'
+import { useState, type FormEvent, type ReactNode } from 'react'
+import { Check, Copy, Download, Edit3, History, Info, Loader2, RefreshCw, Save, Share2, X } from 'lucide-react'
+import { formatBriefSourceLabel } from '@/lib/brief-version-helpers'
+import { formatApprovalStatusMeta } from '@/lib/client-review-helpers'
 import { cn } from '@/lib/utils'
 import { formatBriefAsMarkdown, splitLinesToList } from '@/lib/workspace-helpers'
-import type { PersistedBrief, ProjectBrief } from '@/types'
+import type { ApprovalStatus, PersistedBrief, ProjectBrief } from '@/types'
 
 interface ProjectBriefViewProps {
   persistedBrief: PersistedBrief
   projectTitle: string
+  approvalStatus?: ApprovalStatus
   isSaving: boolean
   isRegenerating: boolean
-  onSaveEdits: (brief: ProjectBrief) => Promise<void>
+  onSaveEdits: (brief: ProjectBrief, revisionNote?: string | null) => Promise<void>
   onRegenerate: () => Promise<void>
+  onOpenVersionHistory?: () => void
+  reviewSection?: ReactNode
 }
 
 interface BriefSectionSpec {
@@ -42,16 +47,20 @@ const OUTLINE_ITEMS = [
 export function ProjectBriefView({
   persistedBrief,
   projectTitle,
+  approvalStatus,
   isSaving,
   isRegenerating,
   onSaveEdits,
   onRegenerate,
+  onOpenVersionHistory,
+  reviewSection,
 }: ProjectBriefViewProps) {
   const [isEditing, setIsEditing] = useState(false)
   const [copied, setCopied] = useState(false)
   const [activeOutline, setActiveOutline] = useState('exec-summary')
   const [title, setTitle] = useState(persistedBrief.brief.title)
   const [summary, setSummary] = useState(persistedBrief.brief.summary)
+  const [revisionNote, setRevisionNote] = useState('')
   const [listText, setListText] = useState<Record<BriefSectionSpec['key'], string>>({
     objectives: persistedBrief.brief.objectives.join('\n'),
     scope_in: persistedBrief.brief.scope_in.join('\n'),
@@ -75,6 +84,7 @@ export function ProjectBriefView({
       assumptions: b.assumptions.join('\n'),
     })
     setValidationError(null)
+    setRevisionNote('')
     setIsEditing(true)
   }
 
@@ -87,16 +97,19 @@ export function ProjectBriefView({
       return
     }
     setValidationError(null)
-    await onSaveEdits({
-      title: trimmedTitle,
-      summary: trimmedSummary,
-      objectives: splitLinesToList(listText.objectives),
-      scope_in: splitLinesToList(listText.scope_in),
-      scope_out: splitLinesToList(listText.scope_out),
-      target_users: splitLinesToList(listText.target_users),
-      constraints: splitLinesToList(listText.constraints),
-      assumptions: splitLinesToList(listText.assumptions),
-    })
+    await onSaveEdits(
+      {
+        title: trimmedTitle,
+        summary: trimmedSummary,
+        objectives: splitLinesToList(listText.objectives),
+        scope_in: splitLinesToList(listText.scope_in),
+        scope_out: splitLinesToList(listText.scope_out),
+        target_users: splitLinesToList(listText.target_users),
+        constraints: splitLinesToList(listText.constraints),
+        assumptions: splitLinesToList(listText.assumptions),
+      },
+      revisionNote,
+    )
     setIsEditing(false)
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -139,17 +152,64 @@ export function ProjectBriefView({
             <h1 className="text-[24px] font-semibold leading-[32px] tracking-[-0.4px] text-ink">
               {b.title}
             </h1>
-            <span className="rounded-[6px] border border-outline bg-ivory px-2.5 py-1 font-mono text-[12px] font-medium text-ink-muted tabular-nums">
-              v{persistedBrief.version} ·{' '}
-              {persistedBrief.source_type === 'USER_EDITED'
-                ? 'User Edited'
-                : 'AI Generated'}
-            </span>
+            {onOpenVersionHistory ? (
+              <button
+                type="button"
+                onClick={onOpenVersionHistory}
+                title="Inspect and compare brief versions"
+                className="inline-flex items-center gap-1.5 rounded-[6px] border border-outline bg-ivory px-2.5 py-1 font-mono text-[12px] font-medium text-ink-muted tabular-nums transition-colors hover:border-champagne hover:text-ink"
+              >
+                <span>
+                  v{persistedBrief.version} · {formatBriefSourceLabel(persistedBrief.source_type)}
+                  {persistedBrief.restored_from_version != null
+                    ? ` (from v${persistedBrief.restored_from_version})`
+                    : ''}
+                </span>
+              </button>
+            ) : (
+              <span className="rounded-[6px] border border-outline bg-ivory px-2.5 py-1 font-mono text-[12px] font-medium text-ink-muted tabular-nums">
+                v{persistedBrief.version} · {formatBriefSourceLabel(persistedBrief.source_type)}
+              </span>
+            )}
+            {approvalStatus ? (
+              <span
+                className={cn(
+                  'rounded-full border px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wide',
+                  formatApprovalStatusMeta(approvalStatus).badgeClass,
+                )}
+              >
+                {formatApprovalStatusMeta(approvalStatus).label}
+              </span>
+            ) : null}
           </div>
           <p className="text-[14px] text-ink-muted">{projectTitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {reviewSection ? (
+            <button
+              type="button"
+              onClick={() => {
+                document.getElementById('client-review-panel')?.scrollIntoView({ behavior: 'smooth' })
+              }}
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-outline bg-ivory px-3.5 py-2 text-[13px] font-medium text-ink transition-colors hover:border-champagne hover:bg-cream-low"
+            >
+              <Share2 className="size-4 text-champagne" aria-hidden="true" />
+              <span>Share for Review</span>
+            </button>
+          ) : null}
+
+          {onOpenVersionHistory ? (
+            <button
+              type="button"
+              onClick={onOpenVersionHistory}
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-outline bg-ivory px-3.5 py-2 text-[13px] font-medium text-ink transition-colors hover:border-champagne hover:bg-cream-low"
+            >
+              <History className="size-4 text-terracotta" aria-hidden="true" />
+              <span>Version History</span>
+            </button>
+          ) : null}
+
           {!isEditing ? (
             <button
               type="button"
@@ -258,6 +318,21 @@ export function ProjectBriefView({
                   />
                 </div>
               ))}
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="brief-revision-note-input" className="text-[13px] font-medium text-ink">
+                Revision Note (optional)
+              </label>
+              <input
+                id="brief-revision-note-input"
+                type="text"
+                maxLength={300}
+                value={revisionNote}
+                onChange={(e) => setRevisionNote(e.target.value)}
+                placeholder="Summarize what changed in this revision"
+                className="w-full rounded-[8px] border border-outline bg-ivory px-3.5 py-2 text-[14px] text-ink outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+              />
             </div>
 
             {validationError ? (
@@ -452,6 +527,8 @@ export function ProjectBriefView({
           </article>
         </div>
       )}
+
+      {reviewSection}
     </div>
   )
 }

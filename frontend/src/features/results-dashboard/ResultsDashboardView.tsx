@@ -1,12 +1,18 @@
 import { useState } from 'react'
 import {
   CheckCircle2,
+  ExternalLink,
   FileText,
   HelpCircle,
   ListChecks,
   Quote,
   RefreshCw,
+  Sparkles,
 } from 'lucide-react'
+import { DocumentLibrarySection } from '@/features/documents/DocumentLibrarySection'
+import type { DocumentUploadItemState } from '@/hooks/useProjectDocuments'
+import { formatBriefSourceLabel } from '@/lib/brief-version-helpers'
+import { getRequirementOriginMeta } from '@/lib/document-helpers'
 import { cn } from '@/lib/utils'
 import type { WorkspaceMetrics } from '@/lib/workspace-helpers'
 import type { ProjectSummary, ProjectWorkspace, RequirementStatus } from '@/types'
@@ -16,6 +22,21 @@ interface ResultsDashboardViewProps {
   metrics: WorkspaceMetrics
   projects: ProjectSummary[]
   searchQuery?: string
+  isGenerating?: boolean
+  uploadItems?: DocumentUploadItemState[]
+  uploadBannerError?: string | null
+  uploadBannerNotice?: string | null
+  isRefreshingDocuments?: boolean
+  documentListError?: string | null
+  mutatingDocIds?: Set<string>
+  onUploadDocuments?: (files: File[]) => Promise<void>
+  onClearDocumentFeedback?: () => void
+  onRefreshDocuments?: () => Promise<void>
+  onRefreshDocumentStatus?: (documentId: string) => Promise<void>
+  onInspectDocument?: (documentId: string, targetPage?: number | null) => void
+  onReprocessDocument?: (documentId: string) => Promise<void>
+  onDeleteDocument?: (documentId: string) => Promise<void>
+  onAnalyzeWithDocuments?: () => Promise<void>
   onSelectProject: (projectId: string) => void
   onNewProject: () => void
   onNavigateToClarifications: () => void
@@ -62,6 +83,21 @@ export function ResultsDashboardView({
   metrics,
   projects,
   searchQuery = '',
+  isGenerating = false,
+  uploadItems = [],
+  uploadBannerError = null,
+  uploadBannerNotice = null,
+  isRefreshingDocuments = false,
+  documentListError = null,
+  mutatingDocIds = new Set<string>(),
+  onUploadDocuments,
+  onClearDocumentFeedback,
+  onRefreshDocuments,
+  onRefreshDocumentStatus,
+  onInspectDocument,
+  onReprocessDocument,
+  onDeleteDocument,
+  onAnalyzeWithDocuments,
   onSelectProject,
   onNewProject,
   onNavigateToClarifications,
@@ -69,6 +105,7 @@ export function ResultsDashboardView({
   onNavigateToRequest,
 }: ResultsDashboardViewProps) {
   const [filter, setFilter] = useState<StatusFilter>('ALL')
+  const projectDocuments = workspace.documents ?? []
 
   const run = workspace.current_analysis_run
   if (!run) {
@@ -273,6 +310,7 @@ export function ResultsDashboardView({
           <ul className="flex flex-col gap-2.5">
             {filteredRequirements.map((req) => {
               const meta = STATUS_BADGE_MAP[req.status]
+              const origin = getRequirementOriginMeta(req, projectDocuments)
               return (
                 <li
                   key={req.id}
@@ -293,7 +331,25 @@ export function ResultsDashboardView({
                       </p>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-[6px] border px-2 py-1 text-[11px] font-medium',
+                          origin.kind === 'AI_INFERRED'
+                            ? 'border-terracotta/30 bg-terracotta-bg/70 text-terracotta-fg'
+                            : origin.kind === 'DOCUMENT_EXPLICIT'
+                              ? 'border-olive/30 bg-olive-bg/70 text-olive-fg'
+                              : 'border-outline bg-cream text-ink-muted',
+                        )}
+                      >
+                        {origin.kind === 'AI_INFERRED' ? (
+                          <Sparkles className="size-3" aria-hidden="true" />
+                        ) : (
+                          <FileText className="size-3" aria-hidden="true" />
+                        )}
+                        <span>{origin.badgeLabel}</span>
+                      </span>
+
                       <span
                         className={cn(
                           'inline-flex items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[12px] font-medium',
@@ -308,6 +364,35 @@ export function ResultsDashboardView({
                       </span>
                     </div>
                   </div>
+
+                  {origin.displaySourceLabel ? (
+                    <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                      {origin.canOpenSource && origin.linkedDocument && onInspectDocument ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspectDocument(origin.linkedDocument!.id, origin.sourcePage)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-[6px] border border-champagne/60 bg-champagne-soft/60 px-2.5 py-1 font-medium text-ink transition-colors hover:bg-champagne-soft"
+                        >
+                          <FileText className="size-3.5 text-terracotta" aria-hidden="true" />
+                          <span>{origin.displaySourceLabel}</span>
+                          {origin.sourcePage &&
+                          !origin.displaySourceLabel.includes(`p. ${origin.sourcePage}`) ? (
+                            <span className="font-mono text-[11px] text-ink-muted">
+                              · p. {origin.sourcePage}
+                            </span>
+                          ) : null}
+                          <ExternalLink className="size-3 text-ink-muted" aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-outline bg-ivory px-2.5 py-1 text-[11px] font-medium text-ink-muted">
+                          <FileText className="size-3" aria-hidden="true" />
+                          <span>Source: {origin.displaySourceLabel}</span>
+                        </span>
+                      )}
+                    </div>
+                  ) : null}
 
                   {req.source_text ? (
                     <div className="flex items-start gap-2 rounded-[6px] border border-outline-soft bg-ivory px-3 py-2 text-[12px] text-ink-muted">
@@ -389,9 +474,7 @@ export function ResultsDashboardView({
                       Brief v{workspace.current_brief.version} active
                     </span>
                     <span className="text-[12px] text-ink-muted">
-                      {workspace.current_brief.source_type === 'USER_EDITED'
-                        ? 'User edited'
-                        : 'AI generated'}
+                      {formatBriefSourceLabel(workspace.current_brief.source_type)}
                     </span>
                   </div>
                 </div>
@@ -424,6 +507,35 @@ export function ResultsDashboardView({
           </section>
         </div>
       </div>
+
+      {onUploadDocuments &&
+      onClearDocumentFeedback &&
+      onRefreshDocuments &&
+      onRefreshDocumentStatus &&
+      onInspectDocument &&
+      onReprocessDocument &&
+      onDeleteDocument &&
+      onAnalyzeWithDocuments ? (
+        <DocumentLibrarySection
+          documents={projectDocuments}
+          currentAnalysisRunId={run.id}
+          uploadItems={uploadItems}
+          uploadBannerError={uploadBannerError}
+          uploadBannerNotice={uploadBannerNotice}
+          isRefreshingList={isRefreshingDocuments}
+          listError={documentListError}
+          mutatingDocIds={mutatingDocIds}
+          isGenerating={isGenerating}
+          onUploadFiles={onUploadDocuments}
+          onClearUploadFeedback={onClearDocumentFeedback}
+          onRefreshList={onRefreshDocuments}
+          onRefreshDocumentStatus={onRefreshDocumentStatus}
+          onInspectDocument={(docId) => onInspectDocument(docId, null)}
+          onReprocessDocument={onReprocessDocument}
+          onDeleteDocument={onDeleteDocument}
+          onRunAnalysisWithDocuments={onAnalyzeWithDocuments}
+        />
+      ) : null}
     </div>
   )
 }

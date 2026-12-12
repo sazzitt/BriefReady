@@ -10,13 +10,23 @@ import {
   applyUpdatedBrief,
   applyUpdatedClarification,
   applyUpdatedDeliverable,
+  applyUpdatedDocuments,
   computeWorkspaceMetrics,
   upsertProjectSummary,
   type WorkspaceSectionId,
 } from '@/lib/workspace-helpers'
+import { formatDocumentApiError } from '@/lib/document-helpers'
+import {
+  formatBriefVersionError,
+  getRestoreOutcomeMessage,
+  mapVersionDetailToPersistedBrief,
+} from '@/lib/brief-version-helpers'
 import { BriefReadyApiError } from '@/services'
 import type {
+  ApprovalStatus,
+  BriefVersionDetail,
   ClientRequest,
+  DocumentSummary,
   ProjectBrief,
   ProjectSummary,
   ProjectWorkspace,
@@ -112,20 +122,70 @@ export function useProjectWorkspace() {
   }, [])
 
   const submitNewRequest = useCallback(
-    async (payload: ClientRequest) => {
+    async (payload: ClientRequest, stagedFiles: File[] = []) => {
       setIsGenerating(true)
       setErrorMessage(null)
       setInfoMessage(null)
       try {
-        const response = await api.createAndGenerateProject(payload)
-        if (response.claim_token) {
-          setStoredClaimToken(response.claim_token)
+        if (stagedFiles.length === 0) {
+          const response = await api.createAndGenerateProject(payload)
+          if (response.claim_token) {
+            setStoredClaimToken(response.claim_token)
+            setHasStoredAnonToken(true)
+          }
+          setActiveWorkspace(response.workspace)
+          setProjects((prev) => upsertProjectSummary(prev, response.workspace.project))
+          setActiveSection('results-dashboard')
+          setInfoMessage('Analysis, project brief, and deliverables generated.')
+          return
+        }
+
+        const created = await api.createProject({
+          original_text: payload.original_text,
+          project_context: payload.project_context,
+        })
+        if (created.claim_token) {
+          setStoredClaimToken(created.claim_token)
           setHasStoredAnonToken(true)
         }
-        setActiveWorkspace(response.workspace)
-        setProjects((prev) => upsertProjectSummary(prev, response.workspace.project))
+
+        const uploadedDocs: DocumentSummary[] = []
+        const uploadWarnings: string[] = []
+        for (const file of stagedFiles) {
+          try {
+            const doc = await api.uploadProjectDocument(created.project.id, file, {
+              filename: file.name,
+              claimTokenOverride: created.claim_token ?? undefined,
+            })
+            uploadedDocs.push(doc)
+            if (doc.extraction_status !== 'COMPLETED') {
+              uploadWarnings.push(
+                `${doc.filename}: ${doc.error_message || doc.extraction_status}`,
+              )
+            }
+          } catch (err) {
+            uploadWarnings.push(
+              formatDocumentApiError(err, `Failed to upload "${file.name}".`),
+            )
+          }
+        }
+
+        const generatedWorkspace = await api.generateForProject(created.project.id, payload)
+        setActiveWorkspace(generatedWorkspace)
+        setProjects((prev) => upsertProjectSummary(prev, generatedWorkspace.project))
         setActiveSection('results-dashboard')
-        setInfoMessage('Analysis, project brief, and deliverables generated.')
+
+        const readyCount = (generatedWorkspace.documents ?? uploadedDocs).filter(
+          (doc) => doc.extraction_status === 'COMPLETED',
+        ).length
+        if (uploadWarnings.length > 0) {
+          setErrorMessage(uploadWarnings[0])
+        }
+        setInfoMessage(
+          readyCount > 0
+            ? `Analysis, project brief, and deliverables generated using ${readyCount} extracted document(s).`
+            : 'Analysis, project brief, and deliverables generated.',
+        )
       } catch (err) {
         setErrorMessage(formatErrorMessage(err, 'Failed to generate project workspace.'))
       } finally {
@@ -136,7 +196,7 @@ export function useProjectWorkspace() {
   )
 
   const regenerateExistingProject = useCallback(
-    async (payload: ClientRequest) => {
+    async (payload?: ClientRequest) => {
       if (!activeWorkspace) {
         return
       }
@@ -148,7 +208,16 @@ export function useProjectWorkspace() {
         setActiveWorkspace(updated)
         setProjects((prev) => upsertProjectSummary(prev, updated.project))
         setActiveSection('results-dashboard')
-        setInfoMessage('Project workspace updated with a new analysis snapshot.')
+        const analyzedDocsCount = (updated.documents ?? []).filter(
+          (doc) =>
+            doc.extraction_status === 'COMPLETED' &&
+            doc.analysis_run_id === updated.current_analysis_run?.id,
+        ).length
+        setInfoMessage(
+          analyzedDocsCount > 0
+            ? `Project workspace updated with analysis run v${updated.current_analysis_run?.version ?? 1} incorporating ${analyzedDocsCount} document(s).`
+            : 'Project workspace updated with a new analysis snapshot.',
+        )
       } catch (err) {
         setErrorMessage(formatErrorMessage(err, 'Failed to re-analyze project.'))
       } finally {
@@ -157,6 +226,27 @@ export function useProjectWorkspace() {
     },
     [api, activeWorkspace],
   )
+
+  const applyProjectDocuments = useCallback((nextDocuments: DocumentSummary[]) => {
+    setActiveWorkspace((prev) => (prev ? applyUpdatedDocuments(prev, nextDocuments) : prev))
+  }, [])
+
+  const applyProjectApprovalStatus = useCallback((nextStatus: ApprovalStatus) => {
+    setActiveWorkspace((prev) => {
+      if (!prev || prev.project.approval_status === nextStatus) {
+        return prev
+      }
+      const nextProject: ProjectSummary = {
+        ...prev.project,
+        approval_status: nextStatus,
+      }
+      setProjects((list) => upsertProjectSummary(list, nextProject))
+      return {
+        ...prev,
+        project: nextProject,
+      }
+    })
+  }, [])
 
   const deleteProjectById = useCallback(
     async (projectId: string) => {
@@ -210,15 +300,19 @@ export function useProjectWorkspace() {
   )
 
   const saveBriefEdits = useCallback(
-    async (brief: ProjectBrief) => {
+    async (brief: ProjectBrief, revisionNote?: string | null) => {
       if (!activeWorkspace) {
         return
       }
+      const previousVersion = activeWorkspace.current_brief?.version ?? null
       setIsSavingBrief(true)
       setErrorMessage(null)
       setInfoMessage(null)
       try {
-        const saved = await api.saveEditedBrief(activeWorkspace.project.id, { brief })
+        const saved = await api.saveEditedBrief(activeWorkspace.project.id, {
+          brief,
+          revision_note: revisionNote?.trim() ? revisionNote.trim() : null,
+        })
         setActiveWorkspace((prev) => (prev ? applyUpdatedBrief(prev, saved) : prev))
         setProjects((prev) =>
           prev.map((item) =>
@@ -227,11 +321,44 @@ export function useProjectWorkspace() {
               : item,
           ),
         )
-        setInfoMessage(`Saved project brief v${saved.version}.`)
+        if (previousVersion !== null && saved.version === previousVersion) {
+          setInfoMessage(`No changes detected — brief remains at v${saved.version}.`)
+        } else {
+          setInfoMessage(`Saved project brief v${saved.version}.`)
+        }
       } catch (err) {
         setErrorMessage(formatErrorMessage(err, 'Failed to save project brief edits.'))
       } finally {
         setIsSavingBrief(false)
+      }
+    },
+    [api, activeWorkspace],
+  )
+
+  const applyRestoredBriefVersion = useCallback(
+    async (restoredDetail: BriefVersionDetail) => {
+      if (!activeWorkspace) {
+        return
+      }
+      const previousVersion = activeWorkspace.current_brief?.version ?? null
+      const mappedBrief = mapVersionDetailToPersistedBrief(restoredDetail)
+      setActiveWorkspace((prev) => (prev ? applyUpdatedBrief(prev, mappedBrief) : prev))
+      setProjects((prev) =>
+        prev.map((item) =>
+          item.id === activeWorkspace.project.id
+            ? { ...item, title: mappedBrief.brief.title }
+            : item,
+        ),
+      )
+      const outcome = getRestoreOutcomeMessage(restoredDetail, previousVersion)
+      setErrorMessage(null)
+      setInfoMessage(outcome.message)
+
+      try {
+        const freshWorkspace = await api.getProjectWorkspace(activeWorkspace.project.id)
+        setActiveWorkspace(freshWorkspace)
+      } catch (err) {
+        setErrorMessage(formatBriefVersionError(err, 'Brief restored, but workspace refresh failed.'))
       }
     },
     [api, activeWorkspace],
@@ -348,6 +475,9 @@ export function useProjectWorkspace() {
     deleteProjectById,
     answerClarificationItem,
     saveBriefEdits,
+    applyRestoredBriefVersion,
+    applyProjectDocuments,
+    applyProjectApprovalStatus,
     regenerateBriefFromClarifications,
     toggleDeliverableItem,
     claimCurrentAnonymousProject,

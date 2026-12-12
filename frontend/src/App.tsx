@@ -3,17 +3,24 @@ import { Loader2 } from 'lucide-react'
 import { EmptyWorkspaceState } from '@/components/shared/EmptyWorkspaceState'
 import { WorkspaceNotice } from '@/components/shared/WorkspaceNotice'
 import { ClarificationQuestionsView } from '@/features/clarification-questions/ClarificationQuestionsView'
+import { ProjectClientReviewSection } from '@/features/client-review/ProjectClientReviewSection'
 import { DeliverablesChecklistView } from '@/features/deliverables-checklist/DeliverablesChecklistView'
+import { DocumentContentModal } from '@/features/documents/DocumentContentModal'
+import { BriefVersionHistoryPanel } from '@/features/project-brief/BriefVersionHistoryPanel'
 import { ProjectBriefView } from '@/features/project-brief/ProjectBriefView'
 import { RequestInputView } from '@/features/request-input/RequestInputView'
 import { ResultsDashboardView } from '@/features/results-dashboard/ResultsDashboardView'
 import { useAuth } from '@/hooks/useAuth'
+import { useBriefVersionHistory } from '@/hooks/useBriefVersionHistory'
+import { useProjectClientReview } from '@/hooks/useProjectClientReview'
+import { useProjectDocuments } from '@/hooks/useProjectDocuments'
 import { useProjectWorkspace } from '@/hooks/useProjectWorkspace'
 import { AppLayout } from '@/layouts/AppLayout'
 
 export function App() {
   const { error: authError, clearError: clearAuthError } = useAuth()
   const [searchQuery, setSearchQuery] = useState('')
+  const [openHistoryProjectId, setOpenHistoryProjectId] = useState<string | null>(null)
   const {
     projects,
     activeWorkspace,
@@ -35,11 +42,38 @@ export function App() {
     deleteProjectById,
     answerClarificationItem,
     saveBriefEdits,
+    applyRestoredBriefVersion,
+    applyProjectDocuments,
+    applyProjectApprovalStatus,
     regenerateBriefFromClarifications,
     toggleDeliverableItem,
     claimCurrentAnonymousProject,
     dismissMessages,
   } = useProjectWorkspace()
+
+  const activeProjectId = activeWorkspace?.project.id ?? null
+  const isVersionHistoryOpen =
+    openHistoryProjectId !== null && openHistoryProjectId === activeProjectId
+
+  const versionHistory = useBriefVersionHistory({
+    projectId: activeProjectId,
+    currentBriefVersion: activeWorkspace?.current_brief?.version ?? null,
+    isOpen: isVersionHistoryOpen,
+    onBriefRestored: applyRestoredBriefVersion,
+  })
+
+  const projectDocs = useProjectDocuments({
+    projectId: activeProjectId,
+    documents: activeWorkspace?.documents ?? [],
+    onDocumentsChange: applyProjectDocuments,
+  })
+
+  const clientReview = useProjectClientReview({
+    projectId: activeProjectId,
+    hasBrief: Boolean(activeWorkspace?.current_brief),
+    initialApprovalStatus: activeWorkspace?.project.approval_status ?? 'NONE',
+    onApprovalStatusChange: applyProjectApprovalStatus,
+  })
 
   function renderActiveSection() {
     if (isLoadingWorkspace) {
@@ -59,6 +93,15 @@ export function App() {
           initialText={activeWorkspace?.project.original_text ?? ''}
           initialContext={activeWorkspace?.project.project_context ?? null}
           isGenerating={isGenerating}
+          documents={activeWorkspace?.documents ?? []}
+          uploadItems={projectDocs.uploadItems}
+          uploadBannerError={projectDocs.uploadBannerError}
+          uploadBannerNotice={projectDocs.uploadBannerNotice}
+          onClearUploadFeedback={projectDocs.clearUploadFeedback}
+          onUploadExistingFiles={projectDocs.uploadFiles}
+          onInspectDocument={(docId) => {
+            void projectDocs.openDocumentViewer(docId, null)
+          }}
           onSubmitNew={submitNewRequest}
           onRegenerateExisting={regenerateExistingProject}
         />
@@ -83,6 +126,23 @@ export function App() {
             metrics={metrics}
             projects={projects}
             searchQuery={searchQuery}
+            isGenerating={isGenerating}
+            uploadItems={projectDocs.uploadItems}
+            uploadBannerError={projectDocs.uploadBannerError}
+            uploadBannerNotice={projectDocs.uploadBannerNotice}
+            isRefreshingDocuments={projectDocs.isRefreshingList}
+            documentListError={projectDocs.listError}
+            mutatingDocIds={projectDocs.mutatingDocIds}
+            onUploadDocuments={projectDocs.uploadFiles}
+            onClearDocumentFeedback={projectDocs.clearUploadFeedback}
+            onRefreshDocuments={projectDocs.refreshDocuments}
+            onRefreshDocumentStatus={projectDocs.refreshDocumentStatus}
+            onInspectDocument={(docId, targetPage) => {
+              void projectDocs.openDocumentViewer(docId, targetPage ?? null)
+            }}
+            onReprocessDocument={projectDocs.reprocessDocument}
+            onDeleteDocument={projectDocs.deleteDocument}
+            onAnalyzeWithDocuments={() => regenerateExistingProject()}
             onSelectProject={(projectId) => {
               void loadWorkspace(projectId, 'results-dashboard')
             }}
@@ -107,10 +167,36 @@ export function App() {
             key={activeWorkspace.current_brief.id}
             persistedBrief={activeWorkspace.current_brief}
             projectTitle={activeWorkspace.project.title}
+            approvalStatus={clientReview.approvalStatus}
             isSaving={isSavingBrief}
             isRegenerating={isRegeneratingBrief}
             onSaveEdits={saveBriefEdits}
             onRegenerate={regenerateBriefFromClarifications}
+            onOpenVersionHistory={() => setOpenHistoryProjectId(activeWorkspace.project.id)}
+            reviewSection={
+              <ProjectClientReviewSection
+                approvalStatus={clientReview.approvalStatus}
+                shareLinks={clientReview.shareLinks}
+                reviews={clientReview.reviews}
+                totalReviews={clientReview.totalReviews}
+                hasMoreReviews={clientReview.hasMoreReviews}
+                isLoading={clientReview.isLoading}
+                isCreating={clientReview.isCreating}
+                isLoadingMoreReviews={clientReview.isLoadingMoreReviews}
+                mutatingLinkIds={clientReview.mutatingLinkIds}
+                loadError={clientReview.loadError}
+                actionError={clientReview.actionError}
+                actionNotice={clientReview.actionNotice}
+                newlyCreatedInvite={clientReview.newlyCreatedInvite}
+                onRefresh={clientReview.refresh}
+                onCreateShareLink={clientReview.createShareLink}
+                onRefreshLinkStatus={clientReview.refreshShareLinkStatus}
+                onRevokeLink={clientReview.revokeShareLink}
+                onLoadMoreReviews={clientReview.loadMoreReviews}
+                onDismissInvite={clientReview.dismissNewlyCreatedInvite}
+                onClearFeedback={clientReview.clearFeedback}
+              />
+            }
           />
         ) : (
           <EmptyWorkspaceState
@@ -145,52 +231,129 @@ export function App() {
   }
 
   return (
-    <AppLayout
-      activeSection={activeSection}
-      onSelectSection={setActiveSection}
-      metrics={metrics}
-      projects={projects}
-      activeProject={activeWorkspace?.project ?? null}
-      searchQuery={searchQuery}
-      onSearchQueryChange={setSearchQuery}
-      isClaiming={isClaiming}
-      onSelectProject={(projectId) => {
-        void loadWorkspace(projectId, 'results-dashboard')
-      }}
-      onNewProject={startNewProject}
-      onDeleteProject={(projectId) => {
-        void deleteProjectById(projectId)
-      }}
-      onClaimProject={() => {
-        void claimCurrentAnonymousProject()
-      }}
-    >
-      <div className="space-y-5">
-        {authError ? (
-          <WorkspaceNotice
-            variant="error"
-            message={authError}
-            onDismiss={clearAuthError}
-          />
-        ) : null}
-        {errorMessage ? (
-          <WorkspaceNotice
-            variant="error"
-            message={errorMessage}
-            onDismiss={dismissMessages}
-          />
-        ) : null}
-        {infoMessage ? (
-          <WorkspaceNotice
-            variant="info"
-            message={infoMessage}
-            onDismiss={dismissMessages}
-          />
-        ) : null}
+    <>
+      <AppLayout
+        activeSection={activeSection}
+        onSelectSection={setActiveSection}
+        metrics={metrics}
+        projects={projects}
+        activeProject={activeWorkspace?.project ?? null}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        isClaiming={isClaiming}
+        onSelectProject={(projectId) => {
+          void loadWorkspace(projectId, 'results-dashboard')
+        }}
+        onNewProject={startNewProject}
+        onDeleteProject={(projectId) => {
+          void deleteProjectById(projectId)
+        }}
+        onClaimProject={() => {
+          void claimCurrentAnonymousProject()
+        }}
+      >
+        <div className="space-y-5">
+          {authError ? (
+            <WorkspaceNotice
+              variant="error"
+              message={authError}
+              onDismiss={clearAuthError}
+            />
+          ) : null}
+          {errorMessage ? (
+            <WorkspaceNotice
+              variant="error"
+              message={errorMessage}
+              onDismiss={dismissMessages}
+            />
+          ) : null}
+          {infoMessage ? (
+            <WorkspaceNotice
+              variant="info"
+              message={infoMessage}
+              onDismiss={dismissMessages}
+            />
+          ) : null}
 
-        {renderActiveSection()}
-      </div>
-    </AppLayout>
+          {renderActiveSection()}
+        </div>
+      </AppLayout>
+
+      <BriefVersionHistoryPanel
+        isOpen={isVersionHistoryOpen && Boolean(activeWorkspace?.current_brief)}
+        projectTitle={activeWorkspace?.project.title ?? 'Project Brief'}
+        mode={versionHistory.mode}
+        onModeChange={versionHistory.setMode}
+        onClose={() => setOpenHistoryProjectId(null)}
+        versions={versionHistory.versions}
+        totalVersions={versionHistory.totalVersions}
+        hasMoreVersions={versionHistory.hasMoreVersions}
+        currentVersionNumber={versionHistory.currentVersionNumber}
+        isLoadingList={versionHistory.isLoadingList}
+        isLoadingMore={versionHistory.isLoadingMore}
+        listError={versionHistory.listError}
+        selectedVersionNumber={versionHistory.selectedVersionNumber}
+        selectedDetail={versionHistory.selectedDetail}
+        isLoadingDetail={versionHistory.isLoadingDetail}
+        detailError={versionHistory.detailError}
+        compareFromVersion={versionHistory.compareFromVersion}
+        compareToVersion={versionHistory.compareToVersion}
+        comparison={versionHistory.comparison}
+        isLoadingComparison={versionHistory.isLoadingComparison}
+        compareError={versionHistory.compareError}
+        isRestoring={versionHistory.isRestoring}
+        restoreError={versionHistory.restoreError}
+        restoreNotice={versionHistory.restoreNotice}
+        onSelectVersion={versionHistory.selectVersion}
+        onLoadMore={versionHistory.loadMoreVersions}
+        onRetryList={() => versionHistory.reloadVersions()}
+        onRetryDetail={() => {
+          if (versionHistory.selectedVersionNumber !== null) {
+            versionHistory.selectVersion(versionHistory.selectedVersionNumber)
+          }
+        }}
+        onCompareWithCurrent={versionHistory.openCompareForVersion}
+        onChangeCompareFrom={versionHistory.setCompareFromVersion}
+        onChangeCompareTo={versionHistory.setCompareToVersion}
+        onRetryComparison={() => {
+          if (
+            versionHistory.compareFromVersion !== null &&
+            versionHistory.compareToVersion !== null
+          ) {
+            void versionHistory.reloadComparison(
+              versionHistory.compareFromVersion,
+              versionHistory.compareToVersion,
+            )
+          }
+        }}
+        onRestoreVersion={versionHistory.restoreVersion}
+        onClearRestoreFeedback={versionHistory.clearRestoreFeedback}
+      />
+
+      <DocumentContentModal
+        key={`${projectDocs.viewerState.documentId ?? 'none'}-${projectDocs.viewerState.targetPage ?? 'all'}`}
+        isOpen={projectDocs.viewerState.isOpen && Boolean(activeWorkspace)}
+        content={projectDocs.viewerState.content}
+        targetPage={projectDocs.viewerState.targetPage}
+        isLoading={projectDocs.viewerState.isLoading}
+        error={projectDocs.viewerState.error}
+        isMutating={
+          projectDocs.viewerState.documentId
+            ? projectDocs.mutatingDocIds.has(projectDocs.viewerState.documentId)
+            : false
+        }
+        onClose={projectDocs.closeDocumentViewer}
+        onRetryLoad={() => {
+          if (projectDocs.viewerState.documentId) {
+            void projectDocs.openDocumentViewer(
+              projectDocs.viewerState.documentId,
+              projectDocs.viewerState.targetPage,
+            )
+          }
+        }}
+        onReprocess={projectDocs.reprocessDocument}
+      />
+    </>
   )
 }
 

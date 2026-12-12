@@ -24,6 +24,7 @@ from app.schemas.output_models import ProjectBrief
 
 _BRIEF_COLUMNS = (
     "id, project_id, analysis_run_id, version, is_current, source_type, "
+    "revision_note, restored_from_version, "
     "title, summary, objectives, scope_in, scope_out, target_users, "
     "constraints, assumptions, created_at, updated_at"
 )
@@ -37,6 +38,8 @@ def _row_to_brief(row: Mapping[str, Any]) -> ProjectBriefRecord:
         version=row["version"],
         is_current=row["is_current"],
         source_type=row["source_type"],
+        revision_note=row.get("revision_note"),
+        restored_from_version=row.get("restored_from_version"),
         title=row["title"],
         summary=row["summary"],
         objectives=decode_str_list(row["objectives"]),
@@ -64,11 +67,14 @@ class BriefsRepository:
         brief: ProjectBrief,
         analysis_run_id: UUID | None = None,
         source_type: BriefSourceType = "AI_GENERATED",
+        revision_note: str | None = None,
+        restored_from_version: int | None = None,
         connection: asyncpg.Connection | None = None,
     ) -> ProjectBriefRecord:
         """Insert a new current ProjectBrief version and rotate prior is_current."""
         if source_type not in VALID_BRIEF_SOURCE_TYPES:
             raise ValueError(f"Unsupported brief source_type: {source_type!r}")
+        clean_note = revision_note.strip()[:300] if isinstance(revision_note, str) and revision_note.strip() else None
 
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
             await lock_project_for_actor(conn, project_id)
@@ -82,42 +88,84 @@ class BriefsRepository:
                 "WHERE project_id = $1 AND is_current = TRUE",
                 project_id,
             )
-            row = await conn.fetchrow(
-                f"""
-                INSERT INTO public.project_briefs (
+            if clean_note is not None or restored_from_version is not None:
+                row = await conn.fetchrow(
+                    f"""
+                    INSERT INTO public.project_briefs (
+                        project_id,
+                        analysis_run_id,
+                        version,
+                        is_current,
+                        source_type,
+                        revision_note,
+                        restored_from_version,
+                        title,
+                        summary,
+                        objectives,
+                        scope_in,
+                        scope_out,
+                        target_users,
+                        constraints,
+                        assumptions
+                    )
+                    VALUES (
+                        $1, $2, $3, TRUE, $4, $5, $6, $7, $8,
+                        $9::jsonb, $10::jsonb, $11::jsonb, $12::jsonb, $13::jsonb, $14::jsonb
+                    )
+                    RETURNING {_BRIEF_COLUMNS}
+                    """.strip(),
                     project_id,
                     analysis_run_id,
-                    version,
-                    is_current,
+                    next_version,
                     source_type,
-                    title,
-                    summary,
-                    objectives,
-                    scope_in,
-                    scope_out,
-                    target_users,
-                    constraints,
-                    assumptions
+                    clean_note,
+                    restored_from_version,
+                    brief.title,
+                    brief.summary,
+                    json.dumps(brief.objectives),
+                    json.dumps(brief.scope_in),
+                    json.dumps(brief.scope_out),
+                    json.dumps(brief.target_users),
+                    json.dumps(brief.constraints),
+                    json.dumps(brief.assumptions),
                 )
-                VALUES (
-                    $1, $2, $3, TRUE, $4, $5, $6,
-                    $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb, $12::jsonb
+            else:
+                row = await conn.fetchrow(
+                    f"""
+                    INSERT INTO public.project_briefs (
+                        project_id,
+                        analysis_run_id,
+                        version,
+                        is_current,
+                        source_type,
+                        title,
+                        summary,
+                        objectives,
+                        scope_in,
+                        scope_out,
+                        target_users,
+                        constraints,
+                        assumptions
+                    )
+                    VALUES (
+                        $1, $2, $3, TRUE, $4, $5, $6,
+                        $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb, $12::jsonb
+                    )
+                    RETURNING {_BRIEF_COLUMNS}
+                    """.strip(),
+                    project_id,
+                    analysis_run_id,
+                    next_version,
+                    source_type,
+                    brief.title,
+                    brief.summary,
+                    json.dumps(brief.objectives),
+                    json.dumps(brief.scope_in),
+                    json.dumps(brief.scope_out),
+                    json.dumps(brief.target_users),
+                    json.dumps(brief.constraints),
+                    json.dumps(brief.assumptions),
                 )
-                RETURNING {_BRIEF_COLUMNS}
-                """.strip(),
-                project_id,
-                analysis_run_id,
-                next_version,
-                source_type,
-                brief.title,
-                brief.summary,
-                json.dumps(brief.objectives),
-                json.dumps(brief.scope_in),
-                json.dumps(brief.scope_out),
-                json.dumps(brief.target_users),
-                json.dumps(brief.constraints),
-                json.dumps(brief.assumptions),
-            )
         assert row is not None
         return _row_to_brief(row)
 
@@ -170,3 +218,21 @@ class BriefsRepository:
                 project_id,
             )
         return [_row_to_brief(row) for row in rows]
+
+    async def get_by_version(
+        self,
+        actor: DbActor,
+        project_id: UUID,
+        version: int,
+        *,
+        connection: asyncpg.Connection | None = None,
+    ) -> ProjectBriefRecord | None:
+        """Fetch a specific brief version number scoped to project_id."""
+        async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            row = await conn.fetchrow(
+                f"SELECT {_BRIEF_COLUMNS} FROM public.project_briefs "
+                "WHERE project_id = $1 AND version = $2",
+                project_id,
+                version,
+            )
+        return _row_to_brief(row) if row is not None else None

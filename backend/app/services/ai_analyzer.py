@@ -1,5 +1,6 @@
 """Abstract interfaces for the AI analysis and generation engines."""
 
+from collections.abc import Sequence
 from typing import Protocol
 
 from app.schemas.analysis import AnalysisResponse
@@ -10,13 +11,17 @@ from app.schemas.generation import (
     ProjectBriefRequest,
 )
 from app.schemas.output_models import ProjectBrief
-from app.schemas.requirement import ClientRequest
+from app.schemas.requirement import ClientRequest, DocumentAnalysisContext
 
 
 class BaseAIAnalyzer(Protocol):
     """Contract that any AI requirement analysis engine implementation must satisfy."""
 
-    async def analyze_request(self, request: ClientRequest) -> AnalysisResponse:
+    async def analyze_request(
+        self,
+        request: ClientRequest,
+        document_contexts: Sequence[DocumentAnalysisContext] | None = None,
+    ) -> AnalysisResponse:
         """Analyze an unstructured client request and return structured requirements."""
         ...
 
