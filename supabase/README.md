@@ -6,8 +6,13 @@ Versioned PostgreSQL migrations for BriefReady's database layer, following [DATA
 
 ## 1. Migration Inventory
 
-- [20261205185300_initial_schema.sql](./migrations/20261205185300_initial_schema.sql) — Creates the 3 trigger functions, 9 application/link tables, `chk_projects_ownership_claim_state` XOR constraint, composite foreign keys, 14 indexes, and 9 triggers in `public`. Requires PostgreSQL 15+ (target is PostgreSQL `17.12`). Contains no RLS policies, grants/revocations, or `auth.users` triggers.
-- `YYYYMMDDHHMMSS_auth_profile_sync_and_rls.sql` *(Planned next)* — Revokes inherited `pg_default_acl` grants, configures `ALTER DEFAULT PRIVILEGES`, enables fail-closed RLS on all 9 tables, and sets up `auth.users` → `public.users` synchronization per [DATABASE_SECURITY.md](../docs/DATABASE_SECURITY.md).
+1. [20261205185300_initial_schema.sql](./migrations/20261205185300_initial_schema.sql) — Creates the 3 trigger functions, 9 base tables, `chk_projects_ownership_claim_state` XOR constraint, composite foreign keys, 14 indexes, and 9 triggers in `public`. Requires PostgreSQL 15+ (target is PostgreSQL `17.12`).
+2. [20261205220000_auth_profile_sync_and_rls.sql](./migrations/20261205220000_auth_profile_sync_and_rls.sql) — Revokes inherited `pg_default_acl` grants, configures `ALTER DEFAULT PRIVILEGES`, enables fail-closed Strategy B RLS (`briefready_app`), and sets up `auth.users` -> `public.users` synchronization and `claim_anonymous_project(UUID)`.
+3. [20261212151000_round3_features.sql](./migrations/20261212151000_round3_features.sql) *(Pending live deploy)* — Adds Round 3 schema (`project_documents`, `requirements` source attribution, `project_briefs.source_type` expansion, `projects.approval_status`, `project_share_links`, `project_brief_reviews`), least-privilege grants/RLS, `actor_share_hash()`, and 6 `SECURITY DEFINER` share-review RPCs.
+4. [20261212160000_brief_version_history.sql](./migrations/20261212160000_brief_version_history.sql) *(Pending live deploy)* — Adds append-only `public.project_brief_versions` immutable snapshots, unique indexing, and mutation-blocking triggers.
+5. [20261212170000_document_intelligence.sql](./migrations/20261212170000_document_intelligence.sql) *(Pending live deploy)* — Extends `project_documents` storage/extraction metadata & status constraints (`OCR_REQUIRED`, `UNSUPPORTED`, etc.) and adds `requirements.source_document_id` + `is_inferred`.
+
+For the full Round 3 execution checklist and deployment workflow, see [docs/DEPLOYMENT_AND_MIGRATION_RUNBOOK.md](../docs/DEPLOYMENT_AND_MIGRATION_RUNBOOK.md).
 
 ---
 
