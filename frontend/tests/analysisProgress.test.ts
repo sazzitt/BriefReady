@@ -12,7 +12,13 @@ import {
   getAnalysisStageLabel,
   getAnalysisStagesForWorkflow,
 } from '../src/lib/analysis-progress.ts'
-import { BriefReadyApiError } from '../src/services/apiClient.ts'
+import {
+  executeNewProjectGeneration,
+  type AnalysisWorkflowCallbacks,
+  type GenerationApiAdapter,
+} from '../src/lib/analysis-workflow.ts'
+import { BriefReadyApiError, createApiClient } from '../src/services/apiClient.ts'
+import type { ProjectWorkspace } from '../src/types/briefready.ts'
 
 describe('Analysis Progress workflow stages and state transitions', () => {
   it('omits document upload and extraction stages when no supporting documents are attached', () => {
@@ -169,5 +175,224 @@ describe('Analysis Progress workflow stages and state transitions', () => {
     const idle = createIdleAnalysisProgress()
     assert.equal(idle.status, 'idle')
     assert.equal(idle.activeStageId, null)
+  })
+})
+
+function buildSampleWorkspace(projectId = 'proj-201'): ProjectWorkspace {
+  const now = '2026-12-13T03:50:40Z'
+  return {
+    project: {
+      id: projectId,
+      title: 'B2B Design Agency Client Portal',
+      original_text: 'Sample request',
+      project_context: null,
+      status: 'IN_CLARIFICATION',
+      approval_status: 'NONE',
+      is_anonymous: true,
+      claim_expires_at: '2026-12-20T03:50:40Z',
+      created_at: now,
+      updated_at: now,
+    },
+    current_analysis_run: {
+      id: 'run-1',
+      version: 1,
+      model_name: 'openai/gpt-oss-120b',
+      is_current: true,
+      created_at: now,
+      updated_at: now,
+      analysis: {
+        original_request: 'Sample request',
+        requirements: [],
+        total_requirements: 1,
+        confirmed_count: 1,
+        unclear_count: 0,
+        missing_count: 0,
+      },
+    },
+    clarifications: [],
+    current_brief: null,
+    deliverables: [],
+    documents: [],
+  }
+}
+
+describe('Analysis generation completion & race-condition regressions', () => {
+  it('transitions synchronously out of running stage 4 to results-dashboard when HTTP 201 resolves after long elapsed ticks', async () => {
+    let progress = createIdleAnalysisProgress()
+    let isGenerating = false
+    let activeWorkspace: ProjectWorkspace | null = null
+    let activeSection = 'request-input'
+    let savedClaimToken: string | null = null
+    let timerStopped = false
+    let infoMsg: string | null = null
+    let errMsg: string | null = null
+    let delayedTimerTick: (() => void) | null = null
+
+    const sampleWorkspace = buildSampleWorkspace('proj-race-201')
+
+    const api: GenerationApiAdapter = {
+      async createAndGenerateProject() {
+        // Simulate elapsed time advancing all the way to stage 4 (preparing_results)
+        progress = advancePipelineStageByElapsed(progress, 25)
+        assert.equal(progress.activeStageId, 'preparing_results')
+        assert.equal(progress.status, 'running')
+        // Capture a delayed timer callback to verify firing after 201 cannot revert progress to stage 4
+        delayedTimerTick = () => {
+          progress = advancePipelineStageByElapsed(progress, 171)
+        }
+        return { workspace: sampleWorkspace, claim_token: 'anon-claim-201' }
+      },
+      async createProject() {
+        throw new Error('unused')
+      },
+      async uploadProjectDocument() {
+        throw new Error('unused')
+      },
+      async generateForProject() {
+        throw new Error('unused')
+      },
+    }
+
+    const callbacks: AnalysisWorkflowCallbacks = {
+      isCurrentAttempt: () => true,
+      startPipelineTimer: () => {},
+      stopPipelineTimer: () => {
+        timerStopped = true
+      },
+      onStartGeneration: (initial) => {
+        isGenerating = true
+        progress = initial
+      },
+      onUpdateProgress: (updater) => {
+        progress = updater(progress)
+      },
+      onPersistClaimToken: (tok) => {
+        savedClaimToken = tok
+      },
+      onApplyCompletedWorkspace: ({ workspace, infoMessage, nextSection }) => {
+        activeWorkspace = workspace
+        infoMsg = infoMessage
+        activeSection = nextSection
+      },
+      onApplyPartialDraft: () => {},
+      onFailGeneration: (msg) => {
+        errMsg = msg
+      },
+      onFinishGeneration: () => {
+        isGenerating = false
+      },
+      formatUploadError: (_e, fallback) => fallback,
+    }
+
+    const ok = await executeNewProjectGeneration({
+      api,
+      payload: { original_text: 'Build portal', project_context: null },
+      callbacks,
+    })
+
+    assert.equal(ok, true)
+    assert.equal(timerStopped, true)
+    assert.equal(isGenerating, false)
+    assert.equal(progress.status, 'completed')
+    assert.equal(progress.activeStageId, null)
+    assert.equal(activeSection, 'results-dashboard')
+    assert.equal(activeWorkspace?.project.id, 'proj-race-201')
+    assert.equal(savedClaimToken, 'anon-claim-201')
+    assert.match(infoMsg ?? '', /generated/i)
+    assert.equal(errMsg, null)
+
+    // Even if a queued browser interval callback fires after completion, stage 4 must stay completed
+    delayedTimerTick?.()
+    assert.equal(progress.status, 'completed')
+    assert.equal(progress.activeStageId, null)
+  })
+
+  it('ignores stale HTTP 201 callbacks when user navigates/cancels mid-flight and handles empty 201 JSON cleanly', async () => {
+    let activeAttempt = 1
+    let progress = createIdleAnalysisProgress()
+    let isGenerating = false
+    let activeWorkspace: ProjectWorkspace | null = buildSampleWorkspace('proj-other')
+    let activeSection = 'project-brief'
+    let failCount = 0
+
+    let resolveLateResponse!: (val: { workspace: ProjectWorkspace; claim_token: string | null }) => void
+    const latePromise = new Promise<{ workspace: ProjectWorkspace; claim_token: string | null }>(
+      (resolve) => {
+        resolveLateResponse = resolve
+      },
+    )
+
+    const api: GenerationApiAdapter = {
+      async createAndGenerateProject() {
+        return latePromise
+      },
+      async createProject() {
+        throw new Error('unused')
+      },
+      async uploadProjectDocument() {
+        throw new Error('unused')
+      },
+      async generateForProject() {
+        throw new Error('unused')
+      },
+    }
+
+    const controller = new AbortController()
+    const runPromise = executeNewProjectGeneration({
+      api,
+      payload: { original_text: 'Stale request', project_context: null },
+      signal: controller.signal,
+      callbacks: {
+        isCurrentAttempt: () => activeAttempt === 1,
+        startPipelineTimer: () => {},
+        stopPipelineTimer: () => {},
+        onStartGeneration: (initial) => {
+          isGenerating = true
+          progress = initial
+        },
+        onUpdateProgress: (updater) => {
+          if (activeAttempt === 1) progress = updater(progress)
+        },
+        onPersistClaimToken: () => {},
+        onApplyCompletedWorkspace: ({ workspace, nextSection }) => {
+          activeWorkspace = workspace
+          activeSection = nextSection
+        },
+        onApplyPartialDraft: () => {},
+        onFailGeneration: () => {
+          failCount += 1
+        },
+        onFinishGeneration: () => {
+          isGenerating = false
+        },
+        formatUploadError: (_e, fallback) => fallback,
+      },
+    })
+
+    // User switches away (attempt incremented + aborted + reset)
+    activeAttempt = 2
+    controller.abort()
+    progress = createIdleAnalysisProgress()
+    isGenerating = false
+
+    // Late HTTP 201 arrives for cancelled attempt #1
+    resolveLateResponse({ workspace: buildSampleWorkspace('proj-stale'), claim_token: 'stale' })
+    const result = await runPromise
+    assert.equal(result, false)
+    assert.equal(activeWorkspace.project.id, 'proj-other')
+    assert.equal(activeSection, 'project-brief')
+    assert.equal(progress.status, 'idle')
+    assert.equal(isGenerating, false)
+    assert.equal(failCount, 0)
+
+    // apiClient rejects empty HTTP 201 payload with structured INVALID_RESPONSE rather than hanging
+    const badClient = createApiClient({
+      baseUrl: 'https://example.test',
+      fetchImpl: async () => new Response('', { status: 201 }),
+    })
+    await assert.rejects(
+      () => badClient.request('/api/v1/projects/generate', { method: 'POST', body: {} }),
+      (err: unknown) => err instanceof BriefReadyApiError && err.code === 'INVALID_RESPONSE',
+    )
   })
 })

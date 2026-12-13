@@ -1,6 +1,7 @@
 """Application configuration loaded from environment variables."""
 
 import json
+import re
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -123,6 +124,18 @@ class Settings(BaseSettings):
         default=None,
         description="Private filesystem root for uploaded client documents (never served publicly).",
     )
+    document_storage_bucket: str = Field(
+        default="briefready-documents",
+        min_length=2,
+        max_length=63,
+        description="Private Supabase Storage bucket name for persistent client documents.",
+    )
+    document_storage_timeout_seconds: float = Field(
+        default=20.0,
+        gt=0.0,
+        le=120.0,
+        description="HTTP timeout in seconds for private remote object storage requests.",
+    )
 
     # Shareable client review & approval configuration
     share_link_default_ttl_days: int = Field(
@@ -221,6 +234,10 @@ class Settings(BaseSettings):
         default=None,
         description="Optional legacy HS256 JWT secret. JWKS asymmetric verification is preferred.",
     )
+    supabase_service_role_key: SecretStr | None = Field(
+        default=None,
+        description="Backend-only Supabase service-role key for private Supabase Storage access.",
+    )
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -228,11 +245,29 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    @field_validator("groq_api_key", "supabase_jwt_secret", mode="before")
+    @field_validator(
+        "groq_api_key",
+        "supabase_jwt_secret",
+        "supabase_service_role_key",
+        mode="before",
+    )
     @classmethod
     def normalize_blank_secrets(cls, value: object) -> object:
         """Treat empty or whitespace-only secret values as None."""
         return _normalize_blank_secret(value)
+
+    @field_validator("document_storage_bucket", mode="before")
+    @classmethod
+    def validate_storage_bucket(cls, value: object) -> str:
+        """Validate private Supabase Storage bucket identifier format."""
+        if not isinstance(value, str):
+            raise ValueError("DOCUMENT_STORAGE_BUCKET must be a non-empty string.")
+        stripped = value.strip()
+        if not stripped or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,61}[a-z0-9]", stripped):
+            raise ValueError(
+                "DOCUMENT_STORAGE_BUCKET must match lowercase alphanumeric, '.', '_', or '-' naming."
+            )
+        return stripped
 
     @field_validator("supabase_url", mode="before")
     @classmethod

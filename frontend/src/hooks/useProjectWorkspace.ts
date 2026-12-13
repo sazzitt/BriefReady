@@ -3,15 +3,14 @@ import { useAuth } from '@/hooks/useAuth'
 import { useBriefReadyApi } from '@/hooks/useBriefReadyApi'
 import {
   advancePipelineStageByElapsed,
-  applyDocumentUploadProgress,
-  beginPipelineAnalysisStage,
-  completeAnalysisProgress,
   createIdleAnalysisProgress,
-  createRunningAnalysisProgress,
-  failAnalysisProgress,
-  formatAnalysisFailureMessage,
   type AnalysisProgressState,
 } from '@/lib/analysis-progress'
+import {
+  executeExistingProjectRegeneration,
+  executeNewProjectGeneration,
+  type AnalysisWorkflowCallbacks,
+} from '@/lib/analysis-workflow'
 import {
   clearStoredClaimToken,
   getStoredClaimToken,
@@ -70,8 +69,16 @@ export function useProjectWorkspace() {
   const [isRegeneratingBrief, setIsRegeneratingBrief] = useState(false)
   const [isClaiming, setIsClaiming] = useState(false)
   const [mutatingIds, setMutatingIds] = useState<Set<string>>(() => new Set())
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [infoMessage, setInfoMessage] = useState<string | null>(null)
+  const [hasStoredAnonToken, setHasStoredAnonToken] = useState<boolean>(() =>
+    Boolean(getStoredClaimToken()),
+  )
 
   const isGeneratingRef = useRef(false)
+  const generationAttemptRef = useRef(0)
+  const generationAbortRef = useRef<AbortController | null>(null)
+  const mountedRef = useRef(true)
   const progressTimerRef = useRef<number | null>(null)
 
   const stopProgressTimer = useCallback(() => {
@@ -81,33 +88,135 @@ export function useProjectWorkspace() {
     }
   }, [])
 
-  const startPipelineElapsedTimer = useCallback(() => {
-    stopProgressTimer()
-    if (typeof window === 'undefined') {
-      return
+  const startPipelineElapsedTimer = useCallback(
+    (attemptId: number) => {
+      stopProgressTimer()
+      if (typeof window === 'undefined') {
+        return
+      }
+      const startedAtMs = Date.now()
+      progressTimerRef.current = window.setInterval(() => {
+        if (!mountedRef.current || generationAttemptRef.current !== attemptId) {
+          stopProgressTimer()
+          return
+        }
+        const elapsedSec = Math.floor((Date.now() - startedAtMs) / 1000)
+        setAnalysisProgress((prev) => advancePipelineStageByElapsed(prev, elapsedSec))
+      }, 1000)
+    },
+    [stopProgressTimer],
+  )
+
+  const cancelActiveGeneration = useCallback(() => {
+    generationAttemptRef.current += 1
+    if (generationAbortRef.current) {
+      generationAbortRef.current.abort()
+      generationAbortRef.current = null
     }
-    const startedAtMs = Date.now()
-    progressTimerRef.current = window.setInterval(() => {
-      const elapsedSec = Math.floor((Date.now() - startedAtMs) / 1000)
-      setAnalysisProgress((prev) => advancePipelineStageByElapsed(prev, elapsedSec))
-    }, 1000)
+    stopProgressTimer()
+    if (isGeneratingRef.current) {
+      isGeneratingRef.current = false
+      if (mountedRef.current) {
+        setIsGenerating(false)
+      }
+    }
   }, [stopProgressTimer])
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
-      stopProgressTimer()
+      mountedRef.current = false
+      cancelActiveGeneration()
     }
-  }, [stopProgressTimer])
+  }, [cancelActiveGeneration])
 
   const resetAnalysisProgress = useCallback(() => {
     stopProgressTimer()
     setAnalysisProgress(createIdleAnalysisProgress())
   }, [stopProgressTimer])
 
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [infoMessage, setInfoMessage] = useState<string | null>(null)
-  const [hasStoredAnonToken, setHasStoredAnonToken] = useState<boolean>(() =>
-    Boolean(getStoredClaimToken()),
+  const buildWorkflowCallbacks = useCallback(
+    (attemptId: number): AnalysisWorkflowCallbacks => {
+      const isCurrentAttempt = () =>
+        mountedRef.current && generationAttemptRef.current === attemptId
+
+      return {
+        isCurrentAttempt,
+        startPipelineTimer: () => {
+          if (isCurrentAttempt()) {
+            startPipelineElapsedTimer(attemptId)
+          }
+        },
+        stopPipelineTimer: () => {
+          stopProgressTimer()
+        },
+        onStartGeneration: (initialProgress) => {
+          setIsGenerating(true)
+          setErrorMessage(null)
+          setInfoMessage(null)
+          setAnalysisProgress(initialProgress)
+        },
+        onUpdateProgress: (updater) => {
+          if (isCurrentAttempt()) {
+            setAnalysisProgress(updater)
+          }
+        },
+        onPersistClaimToken: (claimToken) => {
+          setStoredClaimToken(claimToken)
+          if (mountedRef.current) {
+            setHasStoredAnonToken(true)
+          }
+        },
+        onApplyCompletedWorkspace: ({
+          workspace,
+          infoMessage: nextInfo,
+          warningMessage,
+          nextSection,
+        }) => {
+          if (!isCurrentAttempt()) {
+            return
+          }
+          setActiveWorkspace(workspace)
+          setProjects((prev) => upsertProjectSummary(prev, workspace.project))
+          setActiveSection(nextSection)
+          if (warningMessage) {
+            setErrorMessage(warningMessage)
+          }
+          setInfoMessage(nextInfo)
+        },
+        onApplyPartialDraft: ({ project, documents, errorMessage: partialErr }) => {
+          if (!isCurrentAttempt()) {
+            return
+          }
+          setActiveWorkspace({
+            project,
+            current_analysis_run: null,
+            clarifications: [],
+            current_brief: null,
+            deliverables: [],
+            documents,
+          })
+          setProjects((prev) => upsertProjectSummary(prev, project))
+          setErrorMessage(partialErr)
+        },
+        onFailGeneration: (errText) => {
+          if (isCurrentAttempt()) {
+            setErrorMessage(errText)
+          }
+        },
+        onFinishGeneration: () => {
+          if (generationAttemptRef.current === attemptId) {
+            generationAbortRef.current = null
+            isGeneratingRef.current = false
+            if (mountedRef.current) {
+              setIsGenerating(false)
+            }
+          }
+        },
+        formatUploadError: formatDocumentApiError,
+      }
+    },
+    [startPipelineElapsedTimer, stopProgressTimer],
   )
 
   const metrics = useMemo(
@@ -117,6 +226,7 @@ export function useProjectWorkspace() {
 
   const loadWorkspace = useCallback(
     async (projectId: string, nextSection?: WorkspaceSectionId) => {
+      cancelActiveGeneration()
       resetAnalysisProgress()
       setIsLoadingWorkspace(true)
       setErrorMessage(null)
@@ -133,7 +243,7 @@ export function useProjectWorkspace() {
         setIsLoadingWorkspace(false)
       }
     },
-    [api, resetAnalysisProgress],
+    [api, cancelActiveGeneration, resetAnalysisProgress],
   )
 
   useEffect(() => {
@@ -163,12 +273,13 @@ export function useProjectWorkspace() {
   }, [api, authStatus])
 
   const startNewProject = useCallback(() => {
+    cancelActiveGeneration()
     resetAnalysisProgress()
     setActiveWorkspace(null)
     setActiveSection('request-input')
     setErrorMessage(null)
     setInfoMessage(null)
-  }, [resetAnalysisProgress])
+  }, [cancelActiveGeneration, resetAnalysisProgress])
 
   const submitNewRequest = useCallback(
     async (payload: ClientRequest, stagedFiles: File[] = []): Promise<boolean> => {
@@ -176,142 +287,18 @@ export function useProjectWorkspace() {
         return false
       }
       isGeneratingRef.current = true
-      setIsGenerating(true)
-      setErrorMessage(null)
-      setInfoMessage(null)
-
-      const hasFiles = stagedFiles.length > 0
-      setAnalysisProgress(
-        createRunningAnalysisProgress({
-          includeDocumentUploadStages: hasFiles,
-          firstFilename: stagedFiles[0]?.name,
-          totalFiles: stagedFiles.length,
-        }),
-      )
-
-      let createdProject: ProjectSummary | null = null
-      const uploadedDocs: DocumentSummary[] = []
-      const uploadWarnings: string[] = []
-
-      try {
-        if (!hasFiles) {
-          startPipelineElapsedTimer()
-          const response = await api.createAndGenerateProject(payload)
-          stopProgressTimer()
-          if (response.claim_token) {
-            setStoredClaimToken(response.claim_token)
-            setHasStoredAnonToken(true)
-          }
-          setAnalysisProgress((prev) => completeAnalysisProgress(prev))
-          setActiveWorkspace(response.workspace)
-          setProjects((prev) => upsertProjectSummary(prev, response.workspace.project))
-          setActiveSection('results-dashboard')
-          setInfoMessage('Analysis, project brief, and deliverables generated.')
-          return true
-        }
-
-        const created = await api.createProject({
-          original_text: payload.original_text,
-          project_context: payload.project_context,
-        })
-        createdProject = created.project
-        if (created.claim_token) {
-          setStoredClaimToken(created.claim_token)
-          setHasStoredAnonToken(true)
-        }
-
-        for (let idx = 0; idx < stagedFiles.length; idx += 1) {
-          const file = stagedFiles[idx]
-          setAnalysisProgress((prev) =>
-            applyDocumentUploadProgress(prev, {
-              currentIndex: idx + 1,
-              totalFiles: stagedFiles.length,
-              filename: file.name,
-              bytePercent: 0,
-            }),
-          )
-          try {
-            const doc = await api.uploadProjectDocument(created.project.id, file, {
-              filename: file.name,
-              claimTokenOverride: created.claim_token ?? undefined,
-              onUploadProgress: (percent) => {
-                setAnalysisProgress((prev) =>
-                  applyDocumentUploadProgress(prev, {
-                    currentIndex: idx + 1,
-                    totalFiles: stagedFiles.length,
-                    filename: file.name,
-                    bytePercent: percent,
-                  }),
-                )
-              },
-            })
-            uploadedDocs.push(doc)
-            if (doc.extraction_status !== 'COMPLETED') {
-              uploadWarnings.push(
-                `${doc.filename}: ${doc.error_message || doc.extraction_status}`,
-              )
-            }
-          } catch (err) {
-            uploadWarnings.push(
-              formatDocumentApiError(err, `Failed to upload "${file.name}".`),
-            )
-          }
-        }
-
-        setAnalysisProgress((prev) => beginPipelineAnalysisStage(prev))
-        startPipelineElapsedTimer()
-        const generatedWorkspace = await api.generateForProject(created.project.id, payload)
-        stopProgressTimer()
-
-        setAnalysisProgress((prev) => completeAnalysisProgress(prev))
-        setActiveWorkspace(generatedWorkspace)
-        setProjects((prev) => upsertProjectSummary(prev, generatedWorkspace.project))
-        setActiveSection('results-dashboard')
-
-        const readyCount = (generatedWorkspace.documents ?? uploadedDocs).filter(
-          (doc) => doc.extraction_status === 'COMPLETED',
-        ).length
-        if (uploadWarnings.length > 0) {
-          setErrorMessage(uploadWarnings[0])
-        }
-        setInfoMessage(
-          readyCount > 0
-            ? `Analysis, project brief, and deliverables generated using ${readyCount} extracted document(s).`
-            : 'Analysis, project brief, and deliverables generated.',
-        )
-        return true
-      } catch (err) {
-        stopProgressTimer()
-        const safeErr = formatAnalysisFailureMessage(err, 'Failed to generate project workspace.')
-        if (createdProject) {
-          // Hydrate the already-created draft + documents so Retry continues on it cleanly without duplicating projects.
-          setActiveWorkspace({
-            project: createdProject,
-            current_analysis_run: null,
-            clarifications: [],
-            current_brief: null,
-            deliverables: [],
-            documents: uploadedDocs,
-          })
-          setProjects((prev) => upsertProjectSummary(prev, createdProject!))
-          const partialMsg =
-            uploadedDocs.length > 0
-              ? `Documents saved to project, but AI generation did not complete: ${safeErr}`
-              : safeErr
-          setAnalysisProgress((prev) => failAnalysisProgress(prev, partialMsg))
-          setErrorMessage(partialMsg)
-          return true
-        }
-        setAnalysisProgress((prev) => failAnalysisProgress(prev, safeErr))
-        setErrorMessage(safeErr)
-        return false
-      } finally {
-        stopProgressTimer()
-        isGeneratingRef.current = false
-        setIsGenerating(false)
-      }
+      const attemptId = ++generationAttemptRef.current
+      const controller = new AbortController()
+      generationAbortRef.current = controller
+      return executeNewProjectGeneration({
+        api,
+        payload,
+        stagedFiles,
+        signal: controller.signal,
+        callbacks: buildWorkflowCallbacks(attemptId),
+      })
     },
-    [api, startPipelineElapsedTimer, stopProgressTimer],
+    [api, buildWorkflowCallbacks],
   )
 
   const regenerateExistingProject = useCallback(
@@ -320,46 +307,18 @@ export function useProjectWorkspace() {
         return false
       }
       isGeneratingRef.current = true
-      setIsGenerating(true)
-      setErrorMessage(null)
-      setInfoMessage(null)
-      setAnalysisProgress(
-        createRunningAnalysisProgress({
-          includeDocumentUploadStages: false,
-        }),
-      )
-      startPipelineElapsedTimer()
-      try {
-        const updated = await api.generateForProject(activeWorkspace.project.id, payload)
-        stopProgressTimer()
-        setAnalysisProgress((prev) => completeAnalysisProgress(prev))
-        setActiveWorkspace(updated)
-        setProjects((prev) => upsertProjectSummary(prev, updated.project))
-        setActiveSection('results-dashboard')
-        const analyzedDocsCount = (updated.documents ?? []).filter(
-          (doc) =>
-            doc.extraction_status === 'COMPLETED' &&
-            doc.analysis_run_id === updated.current_analysis_run?.id,
-        ).length
-        setInfoMessage(
-          analyzedDocsCount > 0
-            ? `Project workspace updated with analysis run v${updated.current_analysis_run?.version ?? 1} incorporating ${analyzedDocsCount} document(s).`
-            : 'Project workspace updated with a new analysis snapshot.',
-        )
-        return true
-      } catch (err) {
-        stopProgressTimer()
-        const safeErr = formatAnalysisFailureMessage(err, 'Failed to re-analyze project.')
-        setAnalysisProgress((prev) => failAnalysisProgress(prev, safeErr))
-        setErrorMessage(safeErr)
-        return false
-      } finally {
-        stopProgressTimer()
-        isGeneratingRef.current = false
-        setIsGenerating(false)
-      }
+      const attemptId = ++generationAttemptRef.current
+      const controller = new AbortController()
+      generationAbortRef.current = controller
+      return executeExistingProjectRegeneration({
+        api,
+        projectId: activeWorkspace.project.id,
+        payload,
+        signal: controller.signal,
+        callbacks: buildWorkflowCallbacks(attemptId),
+      })
     },
-    [api, activeWorkspace, startPipelineElapsedTimer, stopProgressTimer],
+    [api, activeWorkspace, buildWorkflowCallbacks],
   )
 
   const applyProjectDocuments = useCallback((nextDocuments: DocumentSummary[]) => {

@@ -376,24 +376,23 @@ class DocumentIntelligenceService:
                 raise DocumentValidationError(
                     message="Original stored document file is no longer available for reprocessing.",
                 )
-            await self._documents_repo.mark_processing(
-                actor, project_id, document_id, connection=conn
-            )
 
+        # Fetch stored binary BEFORE mutating extraction state so missing objects never
+        # overwrite preserved PostgreSQL extracted_text or page_segments metadata.
         try:
             raw_bytes = await self._storage.read_bytes(record.storage_key)
         except FileNotFoundError as exc:
-            await self._documents_repo.mark_failed(
-                actor,
-                project_id,
-                document_id,
-                status="FAILED",
-                error_code="STORAGE_OBJECT_MISSING",
-                error_message="Private stored document bytes could not be found.",
-            )
             raise DocumentValidationError(
-                message="Stored document binary is missing and cannot be reprocessed.",
+                message="Stored document binary is unavailable in private storage and cannot be reprocessed. Existing extracted text remains preserved.",
             ) from exc
+
+        async with tenant_transaction(
+            actor_user_id=actor.user_id,
+            claim_token_hash=actor.claim_token_hash,
+        ) as conn:
+            await self._documents_repo.mark_processing(
+                actor, project_id, document_id, connection=conn
+            )
 
         return await self._run_extraction_and_persist(
             actor,

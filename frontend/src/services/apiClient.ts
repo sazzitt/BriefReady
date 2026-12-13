@@ -255,6 +255,14 @@ export function createApiClient(config: ApiClientConfig) {
       throw apiError
     }
 
+    if (payload === null) {
+      throw new BriefReadyApiError({
+        status: response.status,
+        code: 'INVALID_RESPONSE',
+        message: 'Server returned an empty or invalid JSON response.',
+      })
+    }
+
     return payload as T
   }
 
