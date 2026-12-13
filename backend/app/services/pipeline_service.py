@@ -175,7 +175,10 @@ class PipelineService:
 
         # Step 2: Generate clarifications and ProjectBrief concurrently
         clarifications_task = self._clarification_service.generate_clarifications(
-            ClarificationsRequest(analysis=analysis)
+            ClarificationsRequest(
+                analysis=analysis,
+                project_context=request.project_context,
+            )
         )
         brief_task = self._brief_service.generate_brief(
             ProjectBriefRequest(

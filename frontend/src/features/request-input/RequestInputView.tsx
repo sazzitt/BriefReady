@@ -131,7 +131,10 @@ export function RequestInputView({
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    void submitRequest(false)
+    const shouldUpdateActiveWithDocs = Boolean(
+      activeProjectId && onRegenerateExisting && documents.length > 0,
+    )
+    void submitRequest(shouldUpdateActiveWithDocs)
   }
 
   function handleLoadSample() {
@@ -286,39 +289,92 @@ export function RequestInputView({
 
           <div className="flex flex-wrap items-center gap-2.5">
             {activeProjectId && onRegenerateExisting ? (
-              <button
-                type="button"
-                disabled={isGenerating}
-                onClick={() => {
-                  void submitRequest(true)
-                }}
-                className="inline-flex items-center justify-center rounded-[8px] border border-outline bg-ivory px-4 py-2.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low disabled:opacity-60"
-              >
-                Update Current Project
-              </button>
-            ) : null}
-
-            <button
-              type="submit"
-              disabled={isGenerating}
-              className="inline-flex max-w-full items-center justify-center gap-2 rounded-[8px] bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60 sm:px-6"
-            >
-              {isGenerating ? (
-                <Loader2
-                  className="size-4 animate-spin motion-reduce:animate-none text-champagne"
-                  aria-hidden="true"
-                />
+              documents.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => {
+                      void submitRequest(false)
+                    }}
+                    className="inline-flex items-center justify-center rounded-[8px] border border-outline bg-ivory px-4 py-2.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low disabled:opacity-60"
+                  >
+                    Analyze as New Project
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isGenerating}
+                    className="inline-flex max-w-full items-center justify-center gap-2 rounded-[8px] bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60 sm:px-6"
+                  >
+                    {isGenerating ? (
+                      <Loader2
+                        className="size-4 animate-spin motion-reduce:animate-none text-champagne"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Sparkles className="size-4 text-champagne" aria-hidden="true" />
+                    )}
+                    <span>
+                      {isGenerating
+                        ? `${getAnalysisStageLabel(analysisProgress.activeStageId)}...`
+                        : 'Update & Analyze with Documents'}
+                    </span>
+                  </button>
+                </>
               ) : (
-                <Sparkles className="size-4 text-champagne" aria-hidden="true" />
-              )}
-              <span>
-                {isGenerating
-                  ? `${getAnalysisStageLabel(analysisProgress.activeStageId)}...`
-                  : activeProjectId
-                    ? 'Analyze as New Project'
+                <>
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => {
+                      void submitRequest(true)
+                    }}
+                    className="inline-flex items-center justify-center rounded-[8px] border border-outline bg-ivory px-4 py-2.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low disabled:opacity-60"
+                  >
+                    Update Current Project
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isGenerating}
+                    className="inline-flex max-w-full items-center justify-center gap-2 rounded-[8px] bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60 sm:px-6"
+                  >
+                    {isGenerating ? (
+                      <Loader2
+                        className="size-4 animate-spin motion-reduce:animate-none text-champagne"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Sparkles className="size-4 text-champagne" aria-hidden="true" />
+                    )}
+                    <span>
+                      {isGenerating
+                        ? `${getAnalysisStageLabel(analysisProgress.activeStageId)}...`
+                        : 'Analyze as New Project'}
+                    </span>
+                  </button>
+                </>
+              )
+            ) : (
+              <button
+                type="submit"
+                disabled={isGenerating}
+                className="inline-flex max-w-full items-center justify-center gap-2 rounded-[8px] bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60 sm:px-6"
+              >
+                {isGenerating ? (
+                  <Loader2
+                    className="size-4 animate-spin motion-reduce:animate-none text-champagne"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Sparkles className="size-4 text-champagne" aria-hidden="true" />
+                )}
+                <span>
+                  {isGenerating
+                    ? `${getAnalysisStageLabel(analysisProgress.activeStageId)}...`
                     : 'Analyze & Generate Plan'}
-              </span>
-            </button>
+                </span>
+              </button>
+            )}
           </div>
         </div>
 

@@ -217,7 +217,8 @@ export function getRequirementOriginMeta(
   req: RequirementItem,
   documents: readonly DocumentSummary[],
 ): RequirementOriginMeta {
-  const isInferred = Boolean(req.is_inferred) || req.status === 'MISSING'
+  const isInferred =
+    Boolean(req.is_inferred) || req.source_type === 'AI_INFERRED' || req.status === 'MISSING'
   if (isInferred) {
     return {
       kind: 'AI_INFERRED',
@@ -235,7 +236,7 @@ export function getRequirementOriginMeta(
     : null
   const sourcePage = typeof req.source_page === 'number' && req.source_page >= 1 ? req.source_page : null
 
-  if (docId) {
+  if (docId || req.source_type === 'DOCUMENT') {
     const fallbackLabel = linkedDocument
       ? sourcePage
         ? `${linkedDocument.filename} (p. ${sourcePage})`

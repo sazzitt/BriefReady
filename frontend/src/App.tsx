@@ -173,12 +173,16 @@ export function App() {
             key={activeWorkspace.current_brief.id}
             persistedBrief={activeWorkspace.current_brief}
             projectTitle={activeWorkspace.project.title}
+            workspace={activeWorkspace}
             approvalStatus={clientReview.approvalStatus}
             isSaving={isSavingBrief}
             isRegenerating={isRegeneratingBrief}
             onSaveEdits={saveBriefEdits}
             onRegenerate={regenerateBriefFromClarifications}
             onOpenVersionHistory={() => setOpenHistoryProjectId(activeWorkspace.project.id)}
+            onInspectDocument={(docId, targetPage) => {
+              void projectDocs.openDocumentViewer(docId, targetPage ?? null)
+            }}
             reviewSection={
               <ProjectClientReviewSection
                 approvalStatus={clientReview.approvalStatus}

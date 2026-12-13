@@ -1,20 +1,23 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { Check, Copy, Download, Edit3, History, Info, Loader2, RefreshCw, Save, Share2, X } from 'lucide-react'
+import { Check, Copy, Download, Edit3, ExternalLink, FileText, History, Info, Loader2, RefreshCw, Save, Share2, Sparkles, X } from 'lucide-react'
+import { buildStructuredProjectBriefReport } from '@/lib/brief-report-helpers'
 import { formatBriefSourceLabel } from '@/lib/brief-version-helpers'
 import { formatApprovalStatusMeta } from '@/lib/client-review-helpers'
 import { cn } from '@/lib/utils'
 import { formatBriefAsMarkdown, splitLinesToList } from '@/lib/workspace-helpers'
-import type { ApprovalStatus, PersistedBrief, ProjectBrief } from '@/types'
+import type { ApprovalStatus, PersistedBrief, ProjectBrief, ProjectWorkspace } from '@/types'
 
 interface ProjectBriefViewProps {
   persistedBrief: PersistedBrief
   projectTitle: string
+  workspace?: ProjectWorkspace | null
   approvalStatus?: ApprovalStatus
   isSaving: boolean
   isRegenerating: boolean
   onSaveEdits: (brief: ProjectBrief, revisionNote?: string | null) => Promise<void>
   onRegenerate: () => Promise<void>
   onOpenVersionHistory?: () => void
+  onInspectDocument?: (documentId: string, page?: number | null) => void
   reviewSection?: ReactNode
 }
 
@@ -37,22 +40,32 @@ const BRIEF_SECTIONS: BriefSectionSpec[] = [
 ]
 
 const OUTLINE_ITEMS = [
-  { id: 'exec-summary', label: 'Executive Summary' },
-  { id: 'scope', label: 'Scope & Objectives' },
-  { id: 'personas', label: 'Target Users' },
-  { id: 'constraints', label: 'Constraints' },
-  { id: 'assumptions', label: 'Assumptions' },
+  { id: 'exec-summary', label: '1. Project Overview' },
+  { id: 'platform-context', label: '2. Type & Platform' },
+  { id: 'user-reqs', label: '3. User Requirements' },
+  { id: 'doc-reqs', label: '4. Document Requirements' },
+  { id: 'scope', label: '5. Functional & Scope' },
+  { id: 'nfr', label: '6. Non-Functional' },
+  { id: 'ai-recs', label: '7. AI-Recommended' },
+  { id: 'personas', label: '8. Roles & Workflows' },
+  { id: 'tech-considerations', label: '9. Technical Notes' },
+  { id: 'assumptions', label: '10. Missing & Clarifications' },
+  { id: 'constraints', label: '11. Risks & Constraints' },
+  { id: 'deliverables-brief', label: '12. Deliverables & Criteria' },
+  { id: 'evidence-refs', label: '13. Source Evidence' },
 ]
 
 export function ProjectBriefView({
   persistedBrief,
   projectTitle,
+  workspace = null,
   approvalStatus,
   isSaving,
   isRegenerating,
   onSaveEdits,
   onRegenerate,
   onOpenVersionHistory,
+  onInspectDocument,
   reviewSection,
 }: ProjectBriefViewProps) {
   const [isEditing, setIsEditing] = useState(false)
@@ -118,7 +131,7 @@ export function ProjectBriefView({
 
   async function handleCopyMarkdown() {
     try {
-      await navigator.clipboard.writeText(formatBriefAsMarkdown(persistedBrief.brief))
+      await navigator.clipboard.writeText(formatBriefAsMarkdown(persistedBrief.brief, workspace))
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
@@ -127,7 +140,7 @@ export function ProjectBriefView({
   }
 
   function handleExportMarkdown() {
-    const markdown = formatBriefAsMarkdown(persistedBrief.brief)
+    const markdown = formatBriefAsMarkdown(persistedBrief.brief, workspace)
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const slug = (persistedBrief.brief.title || 'project-brief')
@@ -142,6 +155,7 @@ export function ProjectBriefView({
   }
 
   const b = persistedBrief.brief
+  const structuredReport = buildStructuredProjectBriefReport(b, workspace)
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -392,13 +406,125 @@ export function ProjectBriefView({
 
           {/* Document Body */}
           <article className="flex min-w-0 flex-col gap-8 rounded-[14px] border border-outline bg-ivory p-4 shadow-[0_4px_24px_rgba(23,23,23,0.05)] sm:p-6 lg:col-span-9 lg:p-8">
-            <section id="exec-summary" className="flex min-w-0 max-w-prose flex-col gap-2">
+            <section id="exec-summary" className="flex min-w-0 max-w-prose flex-col gap-3">
               <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
-                1. Executive Summary
+                1. Project Overview
               </h2>
               <p className="break-words text-[15px] leading-[24px] text-ink-muted text-pretty">
-                {b.summary}
+                {structuredReport.projectOverview.summary}
               </p>
+              {structuredReport.projectOverview.objectives.length > 0 ? (
+                <div className="flex flex-col gap-1.5 pt-1">
+                  <h3 className="text-[12px] font-medium tracking-wide text-ink-muted uppercase">
+                    Objectives
+                  </h3>
+                  <ul className="list-disc space-y-1.5 pl-5 text-[14px] leading-[20px] text-ink-muted">
+                    {structuredReport.projectOverview.objectives.map((item, idx) => (
+                      <li key={`obj-${idx}`}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </section>
+
+            <section
+              id="platform-context"
+              className="flex flex-col gap-3 border-t border-outline-soft pt-6"
+            >
+              <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
+                2. Project Type and Platform
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-[6px] border border-champagne/60 bg-champagne-soft px-3 py-1 text-[13px] font-medium text-ink">
+                  {structuredReport.projectTypeAndPlatform.projectType}
+                </span>
+                {structuredReport.projectTypeAndPlatform.platforms.map((platform) => (
+                  <span
+                    key={platform}
+                    className="rounded-[6px] border border-outline bg-ivory-high px-2.5 py-1 text-[12px] font-medium text-ink-muted"
+                  >
+                    {platform}
+                  </span>
+                ))}
+              </div>
+              {structuredReport.projectTypeAndPlatform.evaluatedCategories.length > 0 ? (
+                <p className="text-[13px] text-ink-muted">
+                  Evaluated areas: {structuredReport.projectTypeAndPlatform.evaluatedCategories.join(' · ')}
+                </p>
+              ) : null}
+            </section>
+
+            <section
+              id="user-reqs"
+              className="flex flex-col gap-3 border-t border-outline-soft pt-6"
+            >
+              <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
+                3. User-Provided Requirements
+              </h2>
+              {structuredReport.userProvidedRequirements.length > 0 ? (
+                <ul className="flex flex-col gap-2">
+                  {structuredReport.userProvidedRequirements.map((req) => (
+                    <li
+                      key={`user-req-${req.id}`}
+                      className="rounded-[8px] border border-outline bg-ivory-high p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[14px] font-medium text-ink">
+                          <span className="mr-2 font-mono text-[12px] text-ink-muted">{req.id}</span>
+                          {req.title}
+                        </span>
+                        <span className="rounded-[6px] border border-outline bg-ivory px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+                          {req.status}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[13px] leading-[19px] text-ink-muted">{req.description}</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[13px] text-ink-muted">
+                  All user-stated requirements were merged with uploaded document specifications or remain pending clarification.
+                </p>
+              )}
+            </section>
+
+            <section
+              id="doc-reqs"
+              className="flex flex-col gap-3 border-t border-outline-soft pt-6"
+            >
+              <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
+                4. Document-Extracted Requirements
+              </h2>
+              {structuredReport.documentExtractedRequirements.length > 0 ? (
+                <ul className="flex flex-col gap-2">
+                  {structuredReport.documentExtractedRequirements.map((req) => (
+                    <li
+                      key={`doc-req-${req.id}`}
+                      className="rounded-[8px] border border-olive/30 bg-olive-bg/25 p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[14px] font-medium text-ink">
+                          <span className="mr-2 font-mono text-[12px] text-ink-muted">{req.id}</span>
+                          {req.title}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {req.source_label ? (
+                            <span className="rounded-[6px] border border-champagne/60 bg-champagne-soft/70 px-2 py-0.5 text-[11px] font-medium text-ink">
+                              {req.source_label}
+                            </span>
+                          ) : null}
+                          <span className="rounded-[6px] border border-olive/30 bg-ivory px-2 py-0.5 text-[11px] font-medium text-olive-fg">
+                            {req.status}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="mt-1 text-[13px] leading-[19px] text-ink-muted">{req.description}</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[13px] text-ink-muted">No uploaded document requirements extracted for this brief.</p>
+              )}
             </section>
 
             <section
@@ -406,27 +532,12 @@ export function ProjectBriefView({
               className="flex flex-col gap-4 border-t border-outline-soft pt-6"
             >
               <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
-                2. Scope &amp; Objectives
+                5. Consolidated Functional Requirements &amp; Scope
               </h2>
 
-              <div className="flex flex-col gap-2">
-                <h3 className="text-[13px] font-medium tracking-wide text-ink-muted uppercase">
-                  Objectives
-                </h3>
-                {b.objectives.length > 0 ? (
-                  <ul className="list-disc space-y-1.5 pl-5 text-[14px] leading-[20px] text-ink-muted">
-                    {b.objectives.map((item, idx) => (
-                      <li key={`obj-${idx}`}>{item}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-[13px] text-ink-muted">No objectives listed.</p>
-                )}
-              </div>
-
-              <div className="grid gap-4 pt-2 sm:grid-cols-2">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <div className="rounded-[8px] border border-outline bg-ivory-high p-4">
-                  <h3 className="text-[13px] font-semibold text-ink">In Scope</h3>
+                  <h3 className="text-[13px] font-semibold text-ink">In Scope (Confirmed)</h3>
                   {b.scope_in.length > 0 ? (
                     <ul className="mt-2 list-disc space-y-1.5 pl-4 text-[14px] text-ink-muted">
                       {b.scope_in.map((item, idx) => (
@@ -455,6 +566,86 @@ export function ProjectBriefView({
                   )}
                 </div>
               </div>
+
+              {structuredReport.consolidatedFunctionalRequirements.length > 0 ? (
+                <div className="flex flex-col gap-1.5">
+                  <h3 className="text-[12px] font-medium tracking-wide text-ink-muted uppercase">
+                    Consolidated Functional Items
+                  </h3>
+                  <ul className="list-disc space-y-1.5 pl-5 text-[14px] leading-[20px] text-ink-muted">
+                    {structuredReport.consolidatedFunctionalRequirements.map((item, idx) => (
+                      <li key={`func-${idx}`}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </section>
+
+            <section
+              id="nfr"
+              className="flex flex-col gap-2 border-t border-outline-soft pt-6"
+            >
+              <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
+                6. Non-Functional Requirements
+              </h2>
+              {structuredReport.nonFunctionalRequirements.length > 0 ? (
+                <ul className="list-disc space-y-1.5 pl-5 text-[14px] leading-[22px] text-ink-muted">
+                  {structuredReport.nonFunctionalRequirements.map((item, idx) => (
+                    <li key={`nfr-${idx}`}>{item}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[13px] text-ink-muted">No explicit non-functional requirements recorded yet.</p>
+              )}
+            </section>
+
+            <section
+              id="ai-recs"
+              className="flex flex-col gap-3 border-t border-outline-soft pt-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
+                  7. AI-Recommended Requirements
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded-[6px] border border-terracotta/30 bg-terracotta-bg px-2.5 py-1 text-[11px] font-medium text-terracotta-fg">
+                  <Sparkles className="size-3" aria-hidden="true" />
+                  <span>Optional Engineering Recommendations · Not Client-Confirmed</span>
+                </span>
+              </div>
+              {structuredReport.aiRecommendedRequirements.length > 0 ||
+              structuredReport.aiRecommendedNotes.length > 0 ? (
+                <div className="flex flex-col gap-2">
+                  {structuredReport.aiRecommendedRequirements.map((rec) => (
+                    <div
+                      key={`ai-rec-${rec.id}`}
+                      className="rounded-[8px] border border-terracotta/30 bg-terracotta-bg/45 p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[14px] font-medium text-ink">
+                          <span className="mr-2 font-mono text-[12px] text-terracotta-fg">{rec.id}</span>
+                          {rec.title}
+                        </span>
+                        {rec.category ? (
+                          <span className="rounded-[6px] border border-terracotta/30 bg-ivory px-2 py-0.5 text-[11px] font-medium text-terracotta-fg">
+                            {rec.category}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-[13px] leading-[19px] text-terracotta-fg">{rec.description}</p>
+                    </div>
+                  ))}
+                  {structuredReport.aiRecommendedNotes.map((note, idx) => (
+                    <div
+                      key={`ai-note-${idx}`}
+                      className="rounded-[8px] border border-terracotta/30 bg-terracotta-bg/45 p-3 text-[13px] text-terracotta-fg"
+                    >
+                      {note}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[13px] text-ink-muted">No additional AI-inferred engineering recommendations pending.</p>
+              )}
             </section>
 
             <section
@@ -462,39 +653,39 @@ export function ProjectBriefView({
               className="flex flex-col gap-3 border-t border-outline-soft pt-6"
             >
               <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
-                3. Target Users
+                8. User Roles and Workflows
               </h2>
-              {b.target_users.length > 0 ? (
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                  {b.target_users.map((persona, idx) => (
+              {structuredReport.userRolesAndWorkflows.length > 0 ? (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {structuredReport.userRolesAndWorkflows.map((persona, idx) => (
                     <div
                       key={`user-${idx}`}
-                      className="rounded-[8px] border border-outline bg-ivory-high p-4"
+                      className="rounded-[8px] border border-outline bg-ivory-high p-3.5"
                     >
                       <span className="text-[14px] font-medium text-ink">{persona}</span>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="text-[13px] text-ink-muted">No user personas specified.</p>
+                <p className="text-[13px] text-ink-muted">No user personas or workflows specified.</p>
               )}
             </section>
 
             <section
-              id="constraints"
-              className="flex max-w-prose flex-col gap-2 border-t border-outline-soft pt-6"
+              id="tech-considerations"
+              className="flex flex-col gap-2 border-t border-outline-soft pt-6"
             >
               <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
-                4. Constraints
+                9. Technical Considerations
               </h2>
-              {b.constraints.length > 0 ? (
+              {structuredReport.technicalConsiderations.length > 0 ? (
                 <ul className="list-disc space-y-1.5 pl-5 text-[14px] leading-[22px] text-ink-muted">
-                  {b.constraints.map((item, idx) => (
-                    <li key={`con-${idx}`}>{item}</li>
+                  {structuredReport.technicalConsiderations.map((item, idx) => (
+                    <li key={`tech-${idx}`}>{item}</li>
                   ))}
                 </ul>
               ) : (
-                <p className="text-[13px] text-ink-muted">No constraints specified.</p>
+                <p className="text-[13px] text-ink-muted">No separate API, auth, or data storage specifications identified yet.</p>
               )}
             </section>
 
@@ -503,11 +694,31 @@ export function ProjectBriefView({
               className="flex flex-col gap-3 border-t border-outline-soft pt-6"
             >
               <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
-                5. Working Assumptions
+                10. Missing Decisions and Clarifications
               </h2>
-              {b.assumptions.length > 0 ? (
+              {structuredReport.missingDecisions.clarifications.length > 0 ||
+              structuredReport.missingDecisions.assumptions.length > 0 ? (
                 <div className="flex flex-col gap-2.5">
-                  {b.assumptions.map((item, idx) => (
+                  {structuredReport.missingDecisions.clarifications.map((clr) => (
+                    <div
+                      key={`clr-brief-${clr.db_id}`}
+                      className="flex items-start justify-between gap-2.5 rounded-[8px] border border-outline bg-ivory-high p-3.5"
+                    >
+                      <div className="flex min-w-0 flex-col gap-1">
+                        <span className="text-[13px] font-medium text-ink">
+                          <span className="mr-2 font-mono text-[11px] text-ink-muted">{clr.id}</span>
+                          {clr.question}
+                        </span>
+                        <span className="text-[12px] text-ink-muted">
+                          {clr.answered && clr.answer ? `Answered: ${clr.answer}` : clr.reason}
+                        </span>
+                      </div>
+                      <span className="shrink-0 rounded-[6px] border border-outline bg-ivory px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+                        {clr.answered ? 'Answered' : clr.priority}
+                      </span>
+                    </div>
+                  ))}
+                  {structuredReport.missingDecisions.assumptions.map((item, idx) => (
                     <div
                       key={`asm-${idx}`}
                       className="flex items-start gap-2.5 rounded-[8px] border border-terracotta/30 bg-terracotta-bg p-3.5"
@@ -521,7 +732,113 @@ export function ProjectBriefView({
                   ))}
                 </div>
               ) : (
-                <p className="text-[13px] text-ink-muted">No open assumptions remaining.</p>
+                <p className="text-[13px] text-ink-muted">No open clarifications or assumptions remaining.</p>
+              )}
+            </section>
+
+            <section
+              id="constraints"
+              className="flex flex-col gap-2 border-t border-outline-soft pt-6"
+            >
+              <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
+                11. Risks, Dependencies and Constraints
+              </h2>
+              {structuredReport.risksDependenciesAndConstraints.conflicts.length > 0 ||
+              structuredReport.risksDependenciesAndConstraints.constraints.length > 0 ||
+              structuredReport.risksDependenciesAndConstraints.excludedDocumentWarnings.length > 0 ? (
+                <ul className="list-disc space-y-1.5 pl-5 text-[14px] leading-[22px] text-ink-muted">
+                  {structuredReport.risksDependenciesAndConstraints.conflicts.map((conflict) => (
+                    <li key={`conflict-${conflict.id}`} className="text-terracotta-fg">
+                      [Conflict · {conflict.id}] {conflict.title}: {conflict.description}
+                    </li>
+                  ))}
+                  {structuredReport.risksDependenciesAndConstraints.constraints.map((item, idx) => (
+                    <li key={`con-${idx}`}>{item}</li>
+                  ))}
+                  {structuredReport.risksDependenciesAndConstraints.excludedDocumentWarnings.map((doc) => (
+                    <li key={`doc-warn-${doc.id}`} className="text-terracotta-fg">
+                      Document warning ({doc.filename}): {doc.error_message || doc.extraction_status}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[13px] text-ink-muted">No conflicts, warnings, or explicit constraints recorded.</p>
+              )}
+            </section>
+
+            <section
+              id="deliverables-brief"
+              className="flex flex-col gap-3 border-t border-outline-soft pt-6"
+            >
+              <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
+                12. Deliverables and Acceptance Criteria
+              </h2>
+              {structuredReport.deliverablesAndAcceptanceCriteria.length > 0 ? (
+                <ul className="flex flex-col gap-2">
+                  {structuredReport.deliverablesAndAcceptanceCriteria.map((del) => (
+                    <li
+                      key={`brief-del-${del.db_id}`}
+                      className="rounded-[8px] border border-outline bg-ivory-high p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[14px] font-medium text-ink">
+                          <span className="mr-2 font-mono text-[12px] text-ink-muted">{del.id}</span>
+                          {del.title}
+                        </span>
+                        <span className="rounded-[6px] border border-outline bg-ivory px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+                          {del.category || 'General'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[13px] leading-[19px] text-ink-muted">{del.description}</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[13px] text-ink-muted">No confirmed deliverables generated yet.</p>
+              )}
+            </section>
+
+            <section
+              id="evidence-refs"
+              className="flex flex-col gap-3 border-t border-outline-soft pt-6"
+            >
+              <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
+                13. Source Evidence and Page References
+              </h2>
+              {structuredReport.sourceEvidenceReferences.length > 0 ? (
+                <ul className="flex flex-col gap-2">
+                  {structuredReport.sourceEvidenceReferences.map((ev) => (
+                    <li
+                      key={`ev-${ev.reqId}`}
+                      className="flex flex-col gap-1.5 rounded-[8px] border border-outline bg-ivory-high p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[13px] font-medium text-ink">
+                          <span className="mr-2 font-mono text-[12px] text-ink-muted">{ev.reqId}</span>
+                          {ev.title}
+                        </span>
+                        {ev.documentId && onInspectDocument ? (
+                          <button
+                            type="button"
+                            onClick={() => onInspectDocument(ev.documentId!, ev.sourcePage)}
+                            className="inline-flex items-center gap-1 rounded-[6px] border border-champagne/60 bg-champagne-soft/60 px-2 py-0.5 text-[11px] font-medium text-ink transition-colors hover:bg-champagne-soft"
+                          >
+                            <FileText className="size-3 text-terracotta" aria-hidden="true" />
+                            <span>{ev.originLabel}</span>
+                            <ExternalLink className="size-3 text-ink-muted" aria-hidden="true" />
+                          </button>
+                        ) : (
+                          <span className="rounded-[6px] border border-outline bg-ivory px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+                            {ev.originLabel}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[12px] italic text-ink-muted">"{ev.quote}"</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[13px] text-ink-muted">No verbatim source quotations recorded.</p>
               )}
             </section>
           </article>

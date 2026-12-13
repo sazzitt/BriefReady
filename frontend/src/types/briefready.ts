@@ -39,6 +39,10 @@ export interface ClientRequest {
   project_context?: string | null
 }
 
+export type RequirementPriority = 'HIGH' | 'MEDIUM' | 'LOW'
+
+export type RequirementSourceType = 'USER_INPUT' | 'DOCUMENT' | 'AI_INFERRED'
+
 export interface RequirementItem {
   id: string
   title: string
@@ -50,6 +54,9 @@ export interface RequirementItem {
   source_page?: number | null
   source_label?: string | null
   is_inferred?: boolean
+  category?: string | null
+  priority?: RequirementPriority | null
+  source_type?: RequirementSourceType | null
 }
 
 export type DocumentFormat = 'PDF' | 'DOCX'

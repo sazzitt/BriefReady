@@ -132,7 +132,39 @@ class AnalysisRunRecord:
         """Convert to AnalysisResponse using live requirement rows or stored snapshot."""
         if requirements is not None:
             original_request = str(self.response_snapshot.get("original_request") or "")
-            items = [item.to_schema() for item in requirements]
+            snapshot_by_code: dict[str, dict[str, object]] = {}
+            raw_reqs = self.response_snapshot.get("requirements")
+            if isinstance(raw_reqs, list):
+                for entry in raw_reqs:
+                    if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                        snapshot_by_code[entry["id"]] = entry
+
+            items: list[Requirement] = []
+            for item in requirements:
+                schema = item.to_schema()
+                snap = snapshot_by_code.get(item.req_code)
+                updates: dict[str, object] = {}
+                if snap is not None:
+                    raw_cat = snap.get("category")
+                    if isinstance(raw_cat, str) and raw_cat.strip():
+                        updates["category"] = raw_cat.strip()[:100]
+                    raw_prio = snap.get("priority")
+                    if raw_prio in {"HIGH", "MEDIUM", "LOW"}:
+                        updates["priority"] = raw_prio
+                    raw_src_type = snap.get("source_type")
+                    if raw_src_type in {"USER_INPUT", "DOCUMENT", "AI_INFERRED"}:
+                        updates["source_type"] = raw_src_type
+                if "source_type" not in updates and schema.source_type is None:
+                    if schema.is_inferred or (
+                        schema.status == RequirementStatus.MISSING and schema.source_text is None
+                    ):
+                        updates["source_type"] = "AI_INFERRED"
+                    elif schema.source_document_id is not None:
+                        updates["source_type"] = "DOCUMENT"
+                    else:
+                        updates["source_type"] = "USER_INPUT"
+                items.append(schema.model_copy(update=updates) if updates else schema)
+
             return AnalysisResponse(
                 original_request=original_request,
                 requirements=items,

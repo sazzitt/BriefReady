@@ -19,6 +19,10 @@ class ClarificationsRequest(BaseModel):
         ...,
         description="Validated requirement analysis output containing extracted requirements.",
     )
+    project_context: OptionalContextStr = Field(
+        default=None,
+        description="Optional background context such as project type, platform, or constraints.",
+    )
 
 
 class ClarificationsResponse(BaseModel):

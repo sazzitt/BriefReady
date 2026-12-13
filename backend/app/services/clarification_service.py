@@ -1,5 +1,7 @@
 """Service layer for generating prioritised client clarification questions."""
 
+import inspect
+
 from app.core.config import settings
 from app.core.exceptions import ServiceUnavailableError
 from app.schemas.generation import ClarificationsRequest, ClarificationsResponse
@@ -37,6 +39,13 @@ class ClarificationService:
                 message="AI clarification generator is not configured yet. Please try again once AI integration is enabled.",
             )
 
+        if request.project_context:
+            sig = inspect.signature(self._generator.generate_clarifications)
+            if "project_context" in sig.parameters:
+                return await self._generator.generate_clarifications(
+                    request.analysis,
+                    project_context=request.project_context,
+                )
         return await self._generator.generate_clarifications(request.analysis)
 
 

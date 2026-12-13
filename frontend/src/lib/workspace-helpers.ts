@@ -1,3 +1,4 @@
+import { formatStructuredBriefAsMarkdown } from './brief-report-helpers.ts'
 import type {
   DocumentSummary,
   PersistedBrief,
@@ -108,24 +109,9 @@ export function splitLinesToList(raw: string): string[] {
     .filter((line) => line.length > 0)
 }
 
-export function formatBriefAsMarkdown(brief: ProjectBrief): string {
-  const renderSection = (heading: string, items: string[]): string => {
-    if (items.length === 0) {
-      return `## ${heading}\n- None specified\n`
-    }
-    return `## ${heading}\n${items.map((item) => `- ${item}`).join('\n')}\n`
-  }
-
-  return [
-    `# ${brief.title}`,
-    '',
-    brief.summary,
-    '',
-    renderSection('Objectives', brief.objectives),
-    renderSection('In Scope', brief.scope_in),
-    renderSection('Out of Scope', brief.scope_out),
-    renderSection('Target Users', brief.target_users),
-    renderSection('Constraints', brief.constraints),
-    renderSection('Assumptions', brief.assumptions),
-  ].join('\n')
+export function formatBriefAsMarkdown(
+  brief: ProjectBrief,
+  workspace?: ProjectWorkspace | null,
+): string {
+  return formatStructuredBriefAsMarkdown(brief, workspace)
 }

@@ -6,7 +6,18 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.schemas.common import LongTextStr, OptionalContextStr, OptionalTextStr, ShortIdStr, TextStr, TitleStr
+from app.schemas.common import (
+    LongTextStr,
+    OptionalContextStr,
+    OptionalShortStr,
+    OptionalTextStr,
+    ShortIdStr,
+    TextStr,
+    TitleStr,
+)
+
+RequirementPriority = Literal["HIGH", "MEDIUM", "LOW"]
+RequirementSourceType = Literal["USER_INPUT", "DOCUMENT", "AI_INFERRED"]
 
 
 class RequirementStatus(str, Enum):
@@ -73,7 +84,19 @@ class Requirement(BaseModel):
     )
     is_inferred: bool = Field(
         default=False,
-        description="True when AI-inferred (e.g. a MISSING gap); False when explicitly grounded in user or document text.",
+        description="True when AI-inferred (e.g. a MISSING gap or AI recommendation); False when explicitly grounded in user or document text.",
+    )
+    category: OptionalShortStr = Field(
+        default=None,
+        description="Requirement domain category (e.g. Authentication & Authorization, Core Workflows, Security & Privacy).",
+    )
+    priority: RequirementPriority | None = Field(
+        default=None,
+        description="Estimated requirement priority: HIGH, MEDIUM, or LOW.",
+    )
+    source_type: RequirementSourceType | None = Field(
+        default=None,
+        description="Normalized origin classification: USER_INPUT, DOCUMENT, or AI_INFERRED.",
     )
 
     @model_validator(mode="after")
@@ -85,6 +108,12 @@ class Requirement(BaseModel):
         if self.source_label is not None:
             trimmed = self.source_label.strip()
             self.source_label = trimmed[:120] if trimmed else None
+        if self.is_inferred or (self.status == RequirementStatus.MISSING and self.source_text is None):
+            self.source_type = "AI_INFERRED"
+        elif self.source_document_id is not None:
+            self.source_type = "DOCUMENT"
+        elif self.source_type is None:
+            self.source_type = "USER_INPUT"
         return self
 
 

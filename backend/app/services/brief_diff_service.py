@@ -80,6 +80,9 @@ def serialize_requirements_snapshot(
             source_page = item.get("source_page")
             source_label = item.get("source_label")
             is_inferred = bool(item.get("is_inferred", False))
+            category = item.get("category")
+            priority = item.get("priority")
+            source_type = item.get("source_type")
         else:
             schema = item.to_schema() if isinstance(item, RequirementRecord) else item
             req_id = schema.id
@@ -92,6 +95,9 @@ def serialize_requirements_snapshot(
             source_page = schema.source_page
             source_label = schema.source_label
             is_inferred = schema.is_inferred
+            category = schema.category
+            priority = schema.priority
+            source_type = schema.source_type
 
         payload: dict[str, Any] = {
             "id": req_id,
@@ -109,6 +115,12 @@ def serialize_requirements_snapshot(
             payload["source_label"] = str(source_label)
         if is_inferred:
             payload["is_inferred"] = True
+        if category is not None:
+            payload["category"] = str(category)
+        if priority is not None:
+            payload["priority"] = str(priority)
+        if source_type is not None:
+            payload["source_type"] = str(source_type)
         items.append(payload)
     return items
 

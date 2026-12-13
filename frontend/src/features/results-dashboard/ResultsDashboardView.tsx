@@ -332,6 +332,16 @@ export function ResultsDashboardView({
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {req.category ? (
+                        <span className="inline-flex items-center rounded-[6px] border border-outline bg-ivory px-2 py-1 text-[11px] font-medium text-ink-muted">
+                          {req.category}
+                        </span>
+                      ) : null}
+                      {req.priority ? (
+                        <span className="inline-flex items-center rounded-[6px] border border-outline bg-ivory px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                          {req.priority}
+                        </span>
+                      ) : null}
                       <span
                         className={cn(
                           'inline-flex items-center gap-1 rounded-[6px] border px-2 py-1 text-[11px] font-medium',
