@@ -4,6 +4,7 @@ import json
 import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import groq
 import httpx
@@ -19,9 +20,20 @@ from app.core.exceptions import (
     ServiceUnavailableError,
 )
 from app.main import app
-from app.schemas.requirement import ClientRequest, RequirementStatus
+from app.schemas.requirement import (
+    ClientRequest,
+    DocumentAnalysisContext,
+    DocumentSegmentInput,
+    RequirementStatus,
+)
 from app.services import analysis_service as analysis_service_module
+from app.services.analysis_service import AnalysisService
+from app.services.brief_service import BriefService
+from app.services.clarification_service import ClarificationService
+from app.services.deliverables_service import DeliverablesService
+from app.services.document_extractor import extract_document_content
 from app.services.groq_analyzer import GroqAIAnalyzer
+from app.services.pipeline_service import PipelineService
 
 client = TestClient(app)
 
@@ -472,3 +484,577 @@ class TestGroqCompletionResilienceAndRetries:
         llama_kwargs = non_reason_client.chat.completions.create.await_args.kwargs
         assert "reasoning_effort" not in llama_kwargs
         assert llama_kwargs["max_completion_tokens"] == 8192
+
+
+def _build_synthetic_multipage_pdf(pages: list[str]) -> bytes:
+    """Build a minimal valid multi-page PDF 1.4 buffer with selectable text."""
+    objects: list[bytes] = []
+    page_ids: list[int] = []
+    content_ids: list[int] = []
+    next_id = 4
+    for _ in pages:
+        page_ids.append(next_id)
+        content_ids.append(next_id + 1)
+        next_id += 2
+
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    objects.append(f"2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>\nendobj\n".encode("ascii"))
+    objects.append(b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+
+    for pid, cid, page_text in zip(page_ids, content_ids, pages, strict=True):
+        lines = [line.strip() for line in page_text.splitlines() if line.strip()] or [" "]
+        cmds = ["BT", "/F1 12 Tf", "72 720 Td"]
+        for idx, line in enumerate(lines):
+            if idx > 0:
+                cmds.append("0 -18 Td")
+            escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            cmds.append(f"({escaped}) Tj")
+        cmds.append("ET")
+        stream_bytes = "\n".join(cmds).encode("latin-1", errors="replace")
+        objects.append(
+            f"{pid} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {cid} 0 R >>\nendobj\n".encode("ascii")
+        )
+        objects.append(
+            f"{cid} 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii")
+            + stream_bytes
+            + b"\nendstream\nendobj\n"
+        )
+
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for obj in objects:
+        offsets.append(len(buf))
+        buf.extend(obj)
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii"))
+    return bytes(buf)
+
+
+class TestSourceEvidenceGroundingAndBriefResilience:
+    """Regression suite for PDF/DOCX evidence normalization, attribution, and bounded grounding retries."""
+
+    @pytest.mark.anyio
+    async def test_exact_matching_evidence_preserves_quote_and_attribution(self) -> None:
+        doc_id = uuid4()
+        doc = DocumentAnalysisContext(
+            document_id=doc_id,
+            filename="exact_spec.pdf",
+            file_format="PDF",
+            page_count=2,
+            extracted_text="[Page 1]\nProject overview.\n\n[Page 2]\nSupport SAML 2.0 single sign-on for staff.",
+            page_segments=[
+                DocumentSegmentInput(page=1, label="Page 1", text="Project overview."),
+                DocumentSegmentInput(page=2, label="Page 2", text="Support SAML 2.0 single sign-on for staff."),
+            ],
+        )
+        submitted = "Build staff portal from attached spec."
+        payload = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "SAML 2.0 SSO",
+                    "description": "Authenticate staff members via SAML 2.0 single sign-on.",
+                    "status": "CONFIRMED",
+                    "source_text": "Support SAML 2.0 single sign-on for staff.",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 2,
+                    "source_label": "exact_spec.pdf (p. 2)",
+                    "is_inferred": False,
+                }
+            ],
+            "total_requirements": 1,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        analyzer = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            client=_make_mock_groq_client(_mock_completion(json.dumps(payload))),
+        )
+        result = await analyzer.analyze_request(
+            ClientRequest(original_text=submitted),
+            document_contexts=[doc],
+        )
+        req = result.requirements[0]
+        assert req.source_text == "Support SAML 2.0 single sign-on for staff."
+        assert req.source_document_id == doc_id
+        assert req.source_page == 2
+        assert req.source_label == "exact_spec.pdf (p. 2)"
+        assert req.is_inferred is False
+
+    @pytest.mark.anyio
+    async def test_whitespace_unicode_ligature_and_linewrap_normalization_preserves_quote(self) -> None:
+        doc_id = uuid4()
+        pages = [
+            "Phase 1 \u2013 Discovery\nDefine user pro\ufb01les and access work\ufb02ows.",
+            "System must handle real-\ntime audit logging and role-\nbased SSO across tenants.",
+            "with automated failover and \u201c99.9%\u201d availability\u00a0SLA.",
+        ]
+        doc = DocumentAnalysisContext(
+            document_id=doc_id,
+            filename="typography_spec.pdf",
+            file_format="PDF",
+            page_count=3,
+            extracted_text="\n\n".join(f"[Page {i}]\n{txt}" for i, txt in enumerate(pages, start=1)),
+            page_segments=[DocumentSegmentInput(page=i, label=f"Page {i}", text=txt) for i, txt in enumerate(pages, start=1)],
+        )
+        submitted = "Review uploaded PDF specification."
+        payload = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Profiles and Workflows",
+                    "description": "Define user profiles and access workflows.",
+                    "status": "CONFIRMED",
+                    "source_text": "Phase 1 - Discovery Define user profiles and access workflows.",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 1,
+                    "source_label": "typography_spec.pdf (p. 1)",
+                    "is_inferred": False,
+                },
+                {
+                    "id": "REQ-002",
+                    "title": "Real-time Logging and Role-based SSO",
+                    "description": "Provide real-time audit logging and role-based SSO.",
+                    "status": "CONFIRMED",
+                    "source_text": "handle real-time audit logging and role-based SSO across tenants.",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 2,
+                    "source_label": "typography_spec.pdf (p. 2)",
+                    "is_inferred": False,
+                },
+                {
+                    "id": "REQ-003",
+                    "title": "High Availability SLA",
+                    "description": "Maintain 99.9% uptime across tenants.",
+                    "status": "CONFIRMED",
+                    "source_text": 'across tenants. with automated failover and "99.9%" availability SLA.',
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 2,
+                    "source_label": "typography_spec.pdf (p. 2)",
+                    "is_inferred": False,
+                },
+            ],
+            "total_requirements": 3,
+            "confirmed_count": 3,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        analyzer = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            client=_make_mock_groq_client(_mock_completion(json.dumps(payload))),
+        )
+        result = await analyzer.analyze_request(
+            ClientRequest(original_text=submitted),
+            document_contexts=[doc],
+        )
+        # Original clean model quotes preserved while Unicode/ligatures/line-wrap match strictly
+        assert result.requirements[0].source_text == "Phase 1 - Discovery Define user profiles and access workflows."
+        assert result.requirements[0].source_page == 1
+        assert result.requirements[1].source_page == 2
+        assert result.requirements[2].source_page == 2
+        assert all(r.source_document_id == doc_id for r in result.requirements)
+
+    @pytest.mark.anyio
+    async def test_invalid_quotation_rejected_after_bounded_retries(self) -> None:
+        doc = DocumentAnalysisContext(
+            document_id=uuid4(),
+            filename="portal_spec.pdf",
+            file_format="PDF",
+            page_count=1,
+            extracted_text="[Page 1]\nProvide a customer support ticket dashboard.",
+            page_segments=[DocumentSegmentInput(page=1, label="Page 1", text="Provide a customer support ticket dashboard.")],
+        )
+        submitted = "Build a customer support dashboard."
+        bad_payload = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Crypto Payouts",
+                    "description": "Integrate blockchain payouts.",
+                    "status": "CONFIRMED",
+                    "source_text": "Support automated Ethereum and USDC payouts.",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 1,
+                    "source_label": "portal_spec.pdf (p. 1)",
+                    "is_inferred": False,
+                }
+            ],
+            "total_requirements": 1,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        mock_client = _make_mock_groq_client(_mock_completion(json.dumps(bad_payload)))
+        analyzer = GroqAIAnalyzer(api_key="gsk_mock_only_key", client=mock_client, max_attempts=2)
+
+        with pytest.raises(AIProviderError, match="ungrounded source evidence"):
+            await analyzer.analyze_request(
+                ClientRequest(original_text=submitted),
+                document_contexts=[doc],
+            )
+        assert mock_client.chat.completions.create.await_count == 2
+
+    @pytest.mark.anyio
+    async def test_wrong_page_reference_and_wrong_document_id_corrected_deterministically(self) -> None:
+        doc1_id = uuid4()
+        doc2_id = uuid4()
+        doc1 = DocumentAnalysisContext(
+            document_id=doc1_id,
+            filename="security_spec.pdf",
+            file_format="PDF",
+            page_count=3,
+            extracted_text="[Page 1]\nIntroduction\n\n[Page 2]\nEnforce TOTP multi\u2010factor authentication for admins.\n\n[Page 3]\nRetain audit trails for 365 days.",
+            page_segments=[
+                DocumentSegmentInput(page=1, label="Page 1", text="Introduction"),
+                DocumentSegmentInput(page=2, label="Page 2", text="Enforce TOTP multi\u2010factor authentication for admins."),
+                DocumentSegmentInput(page=3, label="Page 3", text="Retain audit trails for 365 days."),
+            ],
+        )
+        doc2 = DocumentAnalysisContext(
+            document_id=doc2_id,
+            filename="budget_notes.pdf",
+            file_format="PDF",
+            page_count=1,
+            extracted_text="[Page 1]\nBudget is capped at $30,000.",
+            page_segments=[DocumentSegmentInput(page=1, label="Page 1", text="Budget is capped at $30,000.")],
+        )
+        submitted = "Web portal must support mobile responsive views."
+        payload = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Admin MFA",
+                    "description": "Admins require TOTP MFA.",
+                    "status": "CONFIRMED",
+                    "source_text": "Enforce TOTP multi-factor authentication for admins.",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-2",  # Wrong doc ID
+                    "source_page": 99,  # Wrong page number
+                    "source_label": "budget_notes.pdf (p. 99)",
+                    "is_inferred": False,
+                },
+                {
+                    "id": "REQ-002",
+                    "title": "Responsive Layout",
+                    "description": "Mobile responsive layout required.",
+                    "status": "CONFIRMED",
+                    "source_text": "Web portal must support mobile responsive views.",
+                    "clarification_needed": False,
+                    "source_document_ref": str(uuid4()),  # Unknown UUID for client-request quote
+                    "source_page": 2,
+                    "source_label": "bogus.pdf (p. 2)",
+                    "is_inferred": False,
+                },
+            ],
+            "total_requirements": 2,
+            "confirmed_count": 2,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        analyzer = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            client=_make_mock_groq_client(_mock_completion(json.dumps(payload))),
+        )
+        result = await analyzer.analyze_request(
+            ClientRequest(original_text=submitted),
+            document_contexts=[doc1, doc2],
+        )
+        r1, r2 = result.requirements
+        assert r1.source_document_id == doc1_id
+        assert r1.source_page == 2
+        assert r1.source_label == "security_spec.pdf (p. 2)"
+
+        assert r2.source_document_id is None
+        assert r2.source_page is None
+        assert r2.source_label == "Client Request"
+
+    @pytest.mark.anyio
+    async def test_missing_evidence_handling_rejects_unbacked_confirmed_and_preserves_missing(self) -> None:
+        submitted = "Build an internal analytics dashboard."
+        confirmed_without_quote = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Confirmed Without Source",
+                    "description": "Claimed confirmed despite missing quote.",
+                    "status": "CONFIRMED",
+                    "source_text": None,
+                    "clarification_needed": False,
+                }
+            ],
+            "total_requirements": 1,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        analyzer_reject = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            client=_make_mock_groq_client(_mock_completion(json.dumps(confirmed_without_quote))),
+            max_attempts=1,
+        )
+        with pytest.raises(AIProviderError, match="ungrounded source evidence"):
+            await analyzer_reject.analyze_request(ClientRequest(original_text=submitted))
+
+        genuinely_missing = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Analytics Dashboard",
+                    "description": "Build internal analytics dashboard.",
+                    "status": "CONFIRMED",
+                    "source_text": "Build an internal analytics dashboard.",
+                    "clarification_needed": False,
+                },
+                {
+                    "id": "REQ-002",
+                    "title": "Launch Deadline",
+                    "description": "Deadline is absent from the request.",
+                    "status": "MISSING",
+                    "source_text": None,
+                    "clarification_needed": True,
+                },
+            ],
+            "total_requirements": 2,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 1,
+        }
+        analyzer_ok = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            client=_make_mock_groq_client(_mock_completion(json.dumps(genuinely_missing))),
+        )
+        res = await analyzer_ok.analyze_request(ClientRequest(original_text=submitted))
+        assert res.requirements[1].status == RequirementStatus.MISSING
+        assert res.requirements[1].source_text is None
+        assert res.requirements[1].source_document_id is None
+        assert res.requirements[1].source_page is None
+
+    @pytest.mark.anyio
+    async def test_multipage_pdf_brief_generation_pipeline_recovers_on_bounded_retry(self) -> None:
+        pdf_bytes = _build_synthetic_multipage_pdf(
+            [
+                "Project Scope: Build a B2B client onboarding portal with role-based permissions.",
+                "Reporting: Export monthly compliance reports as CSV and PDF files.",
+                "Timeline: Target launch timeline is flexible depending on discovery.",
+            ]
+        )
+        extracted = await extract_document_content(
+            pdf_bytes,
+            file_format="PDF",
+            max_chars=100_000,
+            max_pages=20,
+        )
+        assert extracted.extraction_status == "COMPLETED"
+        assert extracted.page_count == 3
+
+        doc_id = uuid4()
+        doc_ctx = DocumentAnalysisContext(
+            document_id=doc_id,
+            filename="multipage_onboarding.pdf",
+            file_format="PDF",
+            page_count=extracted.page_count,
+            extracted_text=extracted.extracted_text or "",
+            page_segments=[
+                {"page": seg.page, "label": seg.label, "text": seg.text}
+                for seg in extracted.page_segments
+            ],
+        )
+        submitted = "Please analyze the attached multi-page onboarding PDF."
+
+        # Attempt 1 paraphrases REQ-001; Attempt 2 obeys corrective grounding prompt
+        ungrounded_analysis = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Onboarding Portal",
+                    "description": "Role-based B2B portal.",
+                    "status": "CONFIRMED",
+                    "source_text": "Create a custom portal for enterprise customers ... with admin tiers.",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 1,
+                    "source_label": "multipage_onboarding.pdf (p. 1)",
+                    "is_inferred": False,
+                }
+            ],
+            "total_requirements": 1,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        grounded_analysis = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Onboarding Portal",
+                    "description": "B2B client onboarding portal with role-based permissions.",
+                    "status": "CONFIRMED",
+                    "source_text": "Build a B2B client onboarding portal with role-based permissions.",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 1,
+                    "source_label": "multipage_onboarding.pdf (p. 1)",
+                    "is_inferred": False,
+                },
+                {
+                    "id": "REQ-002",
+                    "title": "Compliance Exports",
+                    "description": "Export monthly compliance reports as CSV and PDF files.",
+                    "status": "CONFIRMED",
+                    "source_text": "Export monthly compliance reports as CSV and PDF files.",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 2,
+                    "source_label": "multipage_onboarding.pdf (p. 2)",
+                    "is_inferred": False,
+                },
+                {
+                    "id": "REQ-003",
+                    "title": "Flexible Timeline",
+                    "description": "Target launch timeline depends on discovery.",
+                    "status": "UNCLEAR",
+                    "source_text": "Target launch timeline is flexible depending on discovery.",
+                    "clarification_needed": True,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 3,
+                    "source_label": "multipage_onboarding.pdf (p. 3)",
+                    "is_inferred": False,
+                },
+                {
+                    "id": "REQ-004",
+                    "title": "Approved Budget",
+                    "description": "Budget is missing from the submitted materials.",
+                    "status": "MISSING",
+                    "source_text": None,
+                    "clarification_needed": True,
+                    "source_document_ref": None,
+                    "source_page": None,
+                    "source_label": None,
+                    "is_inferred": True,
+                },
+            ],
+            "total_requirements": 4,
+            "confirmed_count": 2,
+            "unclear_count": 1,
+            "missing_count": 1,
+        }
+        clarifications_payload = {
+            "questions": [
+                {
+                    "id": "CLR-001",
+                    "question": "What target launch date and approved budget range apply?",
+                    "priority": "HIGH",
+                    "reason": "Needed to lock schedule and resourcing.",
+                    "related_requirement_ids": ["REQ-003", "REQ-004"],
+                    "answered": False,
+                    "answer": None,
+                }
+            ],
+            "total_questions": 1,
+            "high_priority_count": 1,
+            "medium_priority_count": 0,
+            "low_priority_count": 0,
+        }
+        brief_payload = {
+            "title": "B2B Client Onboarding Portal Brief",
+            "summary": "Deliver a role-based B2B onboarding portal with monthly CSV/PDF compliance exports.",
+            "objectives": [
+                "Launch role-based B2B client onboarding portal",
+                "Enable CSV and PDF monthly compliance exports",
+            ],
+            "scope_in": [
+                "Onboarding Portal with role-based permissions",
+                "Compliance Exports in CSV and PDF formats",
+            ],
+            "scope_out": [],
+            "target_users": ["B2B clients", "Internal administrators"],
+            "constraints": [],
+            "assumptions": [
+                "Pending confirmation: Target launch timeline and approved project budget.",
+            ],
+        }
+        deliverables_payload = {
+            "deliverables": [
+                {
+                    "id": "DEL-001",
+                    "title": "Role-Based Onboarding Portal",
+                    "description": "Implement onboarding workflow and role permissions.",
+                    "category": "Application",
+                    "completed": False,
+                    "related_requirement_ids": ["REQ-001"],
+                },
+                {
+                    "id": "DEL-002",
+                    "title": "Compliance Report Exporter",
+                    "description": "Support monthly CSV and PDF compliance exports.",
+                    "category": "Reporting",
+                    "completed": False,
+                    "related_requirement_ids": ["REQ-002"],
+                },
+            ],
+            "total_deliverables": 2,
+        }
+
+        analysis_calls = 0
+
+        async def _route_calls(**kwargs: object) -> SimpleNamespace:
+            nonlocal analysis_calls
+            schema_name = kwargs["response_format"]["json_schema"]["name"]
+            if schema_name == "briefready_analysis_response":
+                analysis_calls += 1
+                if analysis_calls == 1:
+                    return _mock_completion(json.dumps(ungrounded_analysis))
+                sent_user = kwargs["messages"][1]["content"]
+                assert "CORRECTION REQUIRED FOR RETRY (REQ-001)" in sent_user
+                return _mock_completion(json.dumps(grounded_analysis))
+            if schema_name == "briefready_clarifications_response":
+                return _mock_completion(json.dumps(clarifications_payload))
+            if schema_name == "briefready_project_brief":
+                return _mock_completion(json.dumps(brief_payload))
+            if schema_name == "briefready_deliverables_response":
+                return _mock_completion(json.dumps(deliverables_payload))
+            raise AssertionError(f"Unexpected schema call: {schema_name}")
+
+        mock_client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(side_effect=_route_calls)))
+        )
+        analyzer = GroqAIAnalyzer(api_key="gsk_mock_only_key", client=mock_client, max_attempts=2)
+        pipeline = PipelineService(
+            analysis_service=AnalysisService(analyzer=analyzer),
+            clarification_service=ClarificationService(generator=analyzer),
+            brief_service=BriefService(generator=analyzer),
+            deliverables_service=DeliverablesService(generator=analyzer),
+        )
+
+        result = await pipeline.run_pipeline(
+            ClientRequest(original_text=submitted),
+            document_contexts=[doc_ctx],
+        )
+
+        assert analysis_calls == 2
+        assert result.brief.title == "B2B Client Onboarding Portal Brief"
+        assert len(result.deliverables) == 2
+        assert [r.source_page for r in result.analysis.requirements] == [1, 2, 3, None]
+        assert result.analysis.requirements[0].source_document_id == doc_id
+        assert result.analysis.requirements[1].source_document_id == doc_id
+        assert result.analysis.requirements[2].source_document_id == doc_id
+        assert result.analysis.requirements[3].source_document_id is None
+        assert result.analysis.requirements[3].is_inferred is True
