@@ -484,3 +484,21 @@ export interface SharedReviewSubmissionResponse {
   approval_status: ApprovalStatus
   review: SharedReviewItem
 }
+
+export interface JudgeDemoLoginResponse {
+  access_token: string
+  refresh_token: string
+  token_type: string
+  expires_in: number | null
+  user_id: string
+  email: string
+  full_name: string | null
+  is_demo: boolean
+}
+
+export interface JudgeSampleProjectResponse {
+  workspace: ProjectWorkspace
+  reused_project: boolean
+  reused_document: boolean
+  sample_pdf_filename: string
+}

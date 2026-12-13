@@ -61,6 +61,8 @@ export function useProjectWorkspace() {
   const [activeSection, setActiveSection] = useState<WorkspaceSectionId>('request-input')
 
   const [isLoadingWorkspace, setIsLoadingWorkspace] = useState(false)
+  const [isLoadingSample, setIsLoadingSample] = useState(false)
+  const [workspaceRevision, setWorkspaceRevision] = useState(0)
   const [isGenerating, setIsGenerating] = useState(false)
   const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgressState>(() =>
     createIdleAnalysisProgress(),
@@ -542,6 +544,33 @@ export function useProjectWorkspace() {
     }
   }, [api, activeWorkspace])
 
+  const loadJudgeSampleProject = useCallback(async () => {
+    if (isLoadingSample || isGeneratingRef.current) {
+      return
+    }
+    cancelActiveGeneration()
+    resetAnalysisProgress()
+    setIsLoadingSample(true)
+    setErrorMessage(null)
+    setInfoMessage(null)
+    try {
+      const res = await api.loadJudgeSampleProject()
+      setActiveWorkspace(res.workspace)
+      setWorkspaceRevision((rev) => rev + 1)
+      setProjects((prev) => upsertProjectSummary(prev, res.workspace.project))
+      setActiveSection('request-input')
+      setInfoMessage(
+        res.reused_project
+          ? `Loaded existing ShopEase sample project with verified ${res.sample_pdf_filename}.`
+          : `Created ShopEase sample project and extracted ${res.sample_pdf_filename}.`,
+      )
+    } catch (err) {
+      setErrorMessage(formatErrorMessage(err, 'Failed to load ShopEase sample project.'))
+    } finally {
+      setIsLoadingSample(false)
+    }
+  }, [api, cancelActiveGeneration, isLoadingSample, resetAnalysisProgress])
+
   const dismissMessages = useCallback(() => {
     setErrorMessage(null)
     setInfoMessage(null)
@@ -554,6 +583,8 @@ export function useProjectWorkspace() {
     metrics,
     hasStoredAnonToken,
     isLoadingWorkspace,
+    isLoadingSample,
+    workspaceRevision,
     isGenerating,
     analysisProgress,
     isSavingBrief,
@@ -565,6 +596,7 @@ export function useProjectWorkspace() {
     setActiveSection,
     startNewProject,
     loadWorkspace,
+    loadJudgeSampleProject,
     resetAnalysisProgress,
     submitNewRequest,
     regenerateExistingProject,

@@ -356,6 +356,28 @@ class ProjectClaimResponse(BaseModel):
     project: ProjectSummaryResponse
 
 
+class JudgeDemoLoginResponse(BaseModel):
+    """Supabase Auth session issued server-side for the dedicated judge demo account."""
+
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int | None = None
+    user_id: UUID
+    email: str
+    full_name: str | None = None
+    is_demo: bool = True
+
+
+class JudgeSampleProjectResponse(BaseModel):
+    """Hydrated ShopEase demo workspace with idempotent reuse flags."""
+
+    workspace: ProjectWorkspaceResponse
+    reused_project: bool = False
+    reused_document: bool = False
+    sample_pdf_filename: str
+
+
 class ClarificationAnswerRequest(BaseModel):
     """Payload to record or clear an answer on a persisted clarification question."""
 

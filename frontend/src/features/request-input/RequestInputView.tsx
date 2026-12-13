@@ -20,6 +20,7 @@ interface RequestInputViewProps {
   initialText?: string
   initialContext?: string | null
   activeProjectId?: string | null
+  primaryUpdateLabel?: string
   isGenerating: boolean
   analysisProgress?: AnalysisProgressState
   documents?: DocumentSummary[]
@@ -48,6 +49,7 @@ export function RequestInputView({
   initialText = '',
   initialContext = null,
   activeProjectId = null,
+  primaryUpdateLabel,
   isGenerating,
   analysisProgress = createIdleAnalysisProgress(),
   documents = [],
@@ -317,7 +319,7 @@ export function RequestInputView({
                     <span>
                       {isGenerating
                         ? `${getAnalysisStageLabel(analysisProgress.activeStageId)}...`
-                        : 'Update & Analyze with Documents'}
+                        : (primaryUpdateLabel ?? 'Update & Analyze with Documents')}
                     </span>
                   </button>
                 </>

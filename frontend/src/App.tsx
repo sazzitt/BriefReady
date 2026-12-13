@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { EmptyWorkspaceState } from '@/components/shared/EmptyWorkspaceState'
+import { JudgeDemoBanner } from '@/components/shared/JudgeDemoBanner'
 import { WorkspaceNotice } from '@/components/shared/WorkspaceNotice'
 import { ClarificationQuestionsView } from '@/features/clarification-questions/ClarificationQuestionsView'
 import { ProjectClientReviewSection } from '@/features/client-review/ProjectClientReviewSection'
@@ -18,7 +19,7 @@ import { useProjectWorkspace } from '@/hooks/useProjectWorkspace'
 import { AppLayout } from '@/layouts/AppLayout'
 
 export function App() {
-  const { error: authError, clearError: clearAuthError } = useAuth()
+  const { status: authStatus, isDemoSession, error: authError, clearError: clearAuthError } = useAuth()
   const [searchQuery, setSearchQuery] = useState('')
   const [openHistoryProjectId, setOpenHistoryProjectId] = useState<string | null>(null)
   const {
@@ -27,6 +28,8 @@ export function App() {
     activeSection,
     metrics,
     isLoadingWorkspace,
+    isLoadingSample,
+    workspaceRevision,
     isGenerating,
     analysisProgress,
     isSavingBrief,
@@ -38,6 +41,7 @@ export function App() {
     setActiveSection,
     startNewProject,
     loadWorkspace,
+    loadJudgeSampleProject,
     resetAnalysisProgress,
     submitNewRequest,
     regenerateExistingProject,
@@ -77,6 +81,32 @@ export function App() {
     onApprovalStatusChange: applyProjectApprovalStatus,
   })
 
+  const isJudgeSampleProjectLoaded = Boolean(
+    activeWorkspace &&
+      (activeWorkspace.project.title === 'ShopEase E-Commerce Platform' ||
+        activeWorkspace.documents?.some(
+          (doc) => doc.filename === 'ShopEase_Project_Requirements.pdf',
+        )),
+  )
+  const hasSamplePdf = Boolean(
+    activeWorkspace?.documents?.some(
+      (doc) =>
+        doc.filename === 'ShopEase_Project_Requirements.pdf' &&
+        doc.extraction_status === 'COMPLETED',
+    ),
+  )
+
+  function handleAnalyseSampleProject() {
+    if (!activeWorkspace || isGenerating) {
+      return
+    }
+    setActiveSection('request-input')
+    void regenerateExistingProject({
+      original_text: activeWorkspace.project.original_text,
+      project_context: activeWorkspace.project.project_context,
+    })
+  }
+
   function renderActiveSection() {
     if (isLoadingWorkspace) {
       return (
@@ -90,10 +120,11 @@ export function App() {
     if (activeSection === 'request-input') {
       return (
         <RequestInputView
-          key={activeWorkspace?.project.id ?? 'new'}
+          key={`${activeWorkspace?.project.id ?? 'new'}:${workspaceRevision}`}
           activeProjectId={activeWorkspace?.project.id ?? null}
           initialText={activeWorkspace?.project.original_text ?? ''}
           initialContext={activeWorkspace?.project.project_context ?? null}
+          primaryUpdateLabel={isJudgeSampleProjectLoaded ? 'Analyse Sample Project' : undefined}
           isGenerating={isGenerating}
           analysisProgress={analysisProgress}
           documents={activeWorkspace?.documents ?? []}
@@ -263,6 +294,19 @@ export function App() {
         }}
       >
         <div className="min-w-0 space-y-5">
+          {authStatus === 'authenticated' && (isDemoSession || activeSection === 'request-input') ? (
+            <JudgeDemoBanner
+              isSampleLoaded={isJudgeSampleProjectLoaded}
+              hasSamplePdf={hasSamplePdf}
+              hasGeneratedReport={Boolean(activeWorkspace?.current_analysis_run)}
+              isLoadingSample={isLoadingSample}
+              isGenerating={isGenerating}
+              onLoadSampleProject={() => {
+                void loadJudgeSampleProject()
+              }}
+              onAnalyseSampleProject={handleAnalyseSampleProject}
+            />
+          ) : null}
           {authError ? (
             <WorkspaceNotice
               variant="error"

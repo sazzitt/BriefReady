@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   BookmarkCheck,
   Loader2,
@@ -7,6 +8,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Sparkles,
 } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import type { WorkspaceSectionId } from '@/lib/workspace-helpers'
@@ -47,7 +49,8 @@ export function AppHeader({
   onClaimProject,
   onOpenAuthModal,
 }: AppHeaderProps) {
-  const { status, user, signOut, isConfigured } = useAuth()
+  const { status, user, isDemoSession, signInAsJudge, signOut, isConfigured } = useAuth()
+  const [signingInJudge, setSigningInJudge] = useState(false)
   const showClaimAction =
     Boolean(activeProject?.is_anonymous) &&
     status === 'authenticated' &&
@@ -134,6 +137,12 @@ export function AppHeader({
           <span className="text-[12px] text-ink-muted">Checking session...</span>
         ) : status === 'authenticated' && user ? (
           <div className="flex items-center gap-2">
+            {isDemoSession ? (
+              <span className="hidden items-center gap-1 rounded-[6px] border border-champagne bg-champagne-soft px-2 py-0.5 text-[11px] font-semibold text-ink sm:inline-flex">
+                <Sparkles className="size-3 text-terracotta" aria-hidden="true" />
+                Judge Demo
+              </span>
+            ) : null}
             <span className="hidden max-w-40 truncate text-[12px] text-ink-muted sm:inline">
               {user.email}
             </span>
@@ -149,19 +158,42 @@ export function AppHeader({
             </button>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={onOpenAuthModal}
-            title={
-              isConfigured
-                ? 'Sign in or create an account'
-                : 'Configure Supabase Auth environment variables'
-            }
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-outline bg-ivory/90 px-2.5 py-1.5 text-[12px] font-medium text-ink transition-colors hover:bg-cream-low sm:px-3 sm:text-[13px]"
-          >
-            <LogIn className="size-3.5" aria-hidden="true" />
-            <span>Sign In</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {isConfigured ? (
+              <button
+                type="button"
+                disabled={signingInJudge}
+                onClick={() => {
+                  setSigningInJudge(true)
+                  void signInAsJudge().finally(() => {
+                    setSigningInJudge(false)
+                  })
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-champagne bg-primary px-2.5 py-1.5 text-[12px] font-medium text-ivory transition-colors hover:bg-sidebar-surface disabled:opacity-60 sm:px-3 sm:text-[13px]"
+              >
+                {signingInJudge ? (
+                  <Loader2 className="size-3.5 animate-spin text-champagne" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="size-3.5 text-champagne" aria-hidden="true" />
+                )}
+                <span className="sm:hidden">Judge Demo</span>
+                <span className="hidden sm:inline">Continue as Judge — One Click</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onOpenAuthModal}
+              title={
+                isConfigured
+                  ? 'Sign in or create an account'
+                  : 'Configure Supabase Auth environment variables'
+              }
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-outline bg-ivory/90 px-2.5 py-1.5 text-[12px] font-medium text-ink transition-colors hover:bg-cream-low sm:px-3 sm:text-[13px]"
+            >
+              <LogIn className="size-3.5" aria-hidden="true" />
+              <span>Sign In</span>
+            </button>
+          </div>
         )}
       </div>
     </header>

@@ -7,7 +7,37 @@ import {
   type AuthCredentials,
   type AuthStatus,
 } from '@/lib/auth-context'
+import { frontendEnv } from '@/lib/env'
 import { getSupabaseClient, resolveValidAccessToken } from '@/lib/supabase'
+import { BriefReadyApiError, createApiClient, createBriefReadyApi } from '@/services'
+
+const JUDGE_DEMO_USER_STORAGE_KEY = 'briefready:judge_demo_user_id'
+
+function readStoredDemoUserId(): string | null {
+  if (typeof window === 'undefined') {
+    return null
+  }
+  try {
+    return window.sessionStorage.getItem(JUDGE_DEMO_USER_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function writeStoredDemoUserId(userId: string | null): void {
+  if (typeof window === 'undefined') {
+    return
+  }
+  try {
+    if (userId) {
+      window.sessionStorage.setItem(JUDGE_DEMO_USER_STORAGE_KEY, userId)
+    } else {
+      window.sessionStorage.removeItem(JUDGE_DEMO_USER_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore storage unavailability safely.
+  }
+}
 
 interface AuthProviderProps {
   children: ReactNode
@@ -19,6 +49,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     supabase ? 'loading' : 'unconfigured',
   )
   const [session, setSession] = useState<Session | null>(null)
+  const [demoUserId, setDemoUserId] = useState<string | null>(() => readStoredDemoUserId())
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
 
@@ -175,8 +206,50 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [supabase],
   )
 
+  const signInAsJudge = useCallback(async (): Promise<AuthActionResult> => {
+    if (!supabase) {
+      const message = 'Supabase authentication is not configured.'
+      setError(message)
+      return { ok: false, error: message }
+    }
+    setError(null)
+    try {
+      const demoApi = createBriefReadyApi(
+        createApiClient({
+          baseUrl: frontendEnv.apiBaseUrl,
+        }),
+      )
+      const demoSession = await demoApi.loginAsJudgeDemo()
+      const { data, error: setSessionError } = await supabase.auth.setSession({
+        access_token: demoSession.access_token,
+        refresh_token: demoSession.refresh_token,
+      })
+      if (setSessionError || !data.session) {
+        const message = setSessionError?.message ?? 'Unable to establish judge demo session.'
+        setError(message)
+        return { ok: false, error: message }
+      }
+      writeStoredDemoUserId(demoSession.user_id)
+      setDemoUserId(demoSession.user_id)
+      setSession(data.session)
+      setStatus('authenticated')
+      return { ok: true, error: null }
+    } catch (err) {
+      const message =
+        err instanceof BriefReadyApiError
+          ? err.message
+          : err instanceof Error && err.message
+            ? err.message
+            : 'Unable to sign in with Judge Demo mode.'
+      setError(message)
+      return { ok: false, error: message }
+    }
+  }, [supabase])
+
   const signOut = useCallback(async () => {
     setError(null)
+    writeStoredDemoUserId(null)
+    setDemoUserId(null)
     if (!supabase) {
       return
     }
@@ -193,11 +266,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setError(null)
   }, [])
 
+  const isDemoSession = Boolean(
+    status === 'authenticated' &&
+      session?.user &&
+      (session.user.id === demoUserId || session.user.user_metadata?.is_demo === true),
+  )
+
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
       isConfigured: Boolean(supabase),
       isLoading: status === 'loading',
+      isDemoSession,
       session,
       user: session?.user ?? null,
       error,
@@ -205,6 +285,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       refreshAccessToken,
       signIn,
       signUp,
+      signInAsJudge,
       signOut,
       handleSessionExpired,
       clearError,
@@ -212,12 +293,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [
       status,
       supabase,
+      isDemoSession,
       session,
       error,
       getAccessToken,
       refreshAccessToken,
       signIn,
       signUp,
+      signInAsJudge,
       signOut,
       handleSessionExpired,
       clearError,

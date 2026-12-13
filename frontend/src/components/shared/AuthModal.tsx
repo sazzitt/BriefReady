@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Loader2, LogIn, X } from 'lucide-react'
+import { Loader2, LogIn, Sparkles, X } from 'lucide-react'
 import { BrandMark } from '@/components/shared/BrandMark'
 import { useAuth } from '@/hooks/useAuth'
 
@@ -9,16 +9,30 @@ interface AuthModalProps {
 }
 
 export function AuthModal({ isOpen, onClose }: AuthModalProps) {
-  const { isConfigured, signIn, signUp, error, clearError } = useAuth()
+  const { isConfigured, signIn, signUp, signInAsJudge, error, clearError } = useAuth()
   const [mode, setMode] = useState<'signin' | 'signup'>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [submittingJudge, setSubmittingJudge] = useState(false)
   const [infoMessage, setInfoMessage] = useState<string | null>(null)
 
   if (!isOpen) {
     return null
+  }
+
+  async function handleJudgeSignIn() {
+    setInfoMessage(null)
+    setSubmittingJudge(true)
+    try {
+      const result = await signInAsJudge()
+      if (result.ok) {
+        onClose()
+      }
+    } finally {
+      setSubmittingJudge(false)
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -90,7 +104,40 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
             to enable user sign-in. You can continue working using anonymous project tokens.
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          <div className="mt-5 space-y-4">
+            {mode === 'signin' ? (
+              <div className="space-y-3 rounded-[10px] border border-champagne bg-ivory-high p-3.5">
+                <div className="space-y-0.5">
+                  <p className="text-[12px] font-semibold text-ink">
+                    Hackathon Judge Evaluation
+                  </p>
+                  <p className="text-[11px] leading-snug text-ink-muted">
+                    Instant one-click sign-in to an isolated demo workspace with the ShopEase sample.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={submittingJudge || submitting}
+                  onClick={() => {
+                    void handleJudgeSignIn()
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-[8px] bg-primary px-4 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface disabled:opacity-60"
+                >
+                  {submittingJudge ? (
+                    <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />
+                  ) : (
+                    <Sparkles className="size-4 text-champagne" aria-hidden="true" />
+                  )}
+                  <span>
+                    {submittingJudge
+                      ? 'Signing in as Judge...'
+                      : 'Continue as Judge — One Click'}
+                  </span>
+                </button>
+              </div>
+            ) : null}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
             {mode === 'signup' ? (
               <div className="space-y-1.5">
                 <label htmlFor="auth-full-name" className="block text-[13px] font-medium text-ink">
@@ -190,6 +237,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
               )}
             </div>
           </form>
+          </div>
         )}
       </div>
     </div>

@@ -19,6 +19,7 @@ export interface AuthContextValue {
   status: AuthStatus
   isConfigured: boolean
   isLoading: boolean
+  isDemoSession: boolean
   session: Session | null
   user: User | null
   error: string | null
@@ -26,6 +27,7 @@ export interface AuthContextValue {
   refreshAccessToken: () => Promise<string | null>
   signIn: (credentials: AuthCredentials) => Promise<AuthActionResult>
   signUp: (credentials: AuthCredentials) => Promise<AuthActionResult>
+  signInAsJudge: () => Promise<AuthActionResult>
   signOut: () => Promise<void>
   handleSessionExpired: () => Promise<void>
   clearError: () => void

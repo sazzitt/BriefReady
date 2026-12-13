@@ -254,6 +254,30 @@ class Settings(BaseSettings):
         default=None,
         description="Backend-only Supabase service-role key for private Supabase Storage access.",
     )
+    supabase_anon_key: SecretStr | None = Field(
+        default=None,
+        description="Optional Supabase anon/publishable key used server-side for password-grant authentication.",
+    )
+    judge_demo_email: str | None = Field(
+        default=None,
+        description="Email address of the dedicated isolated hackathon judge demo Supabase account.",
+    )
+    judge_demo_password: SecretStr | None = Field(
+        default=None,
+        description="Password secret for the dedicated hackathon judge demo Supabase account (never exposed to frontend).",
+    )
+    judge_demo_rate_limit_count: int = Field(
+        default=20,
+        ge=1,
+        le=500,
+        description="Maximum judge demo authentication requests per client IP per window.",
+    )
+    judge_demo_rate_limit_window_seconds: int = Field(
+        default=60,
+        ge=1,
+        le=3600,
+        description="Sliding window duration in seconds for judge demo authentication rate limiting.",
+    )
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -265,6 +289,9 @@ class Settings(BaseSettings):
         "groq_api_key",
         "supabase_jwt_secret",
         "supabase_service_role_key",
+        "supabase_anon_key",
+        "judge_demo_email",
+        "judge_demo_password",
         mode="before",
     )
     @classmethod

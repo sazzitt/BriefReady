@@ -13,6 +13,8 @@ import type {
   DocumentListResponse,
   DocumentSummary,
   HealthResponse,
+  JudgeDemoLoginResponse,
+  JudgeSampleProjectResponse,
   OwnerReviewListResponse,
   PersistedBrief,
   PersistedClarificationItem,
@@ -468,6 +470,23 @@ export function createBriefReadyApi(client: ApiClient) {
           signal,
         },
       )
+    },
+
+    loginAsJudgeDemo(signal?: AbortSignal): Promise<JudgeDemoLoginResponse> {
+      return client.request<JudgeDemoLoginResponse>('/api/v1/auth/judge-demo', {
+        method: 'POST',
+        includeAuth: false,
+        includeClaimToken: false,
+        signal,
+      })
+    },
+
+    loadJudgeSampleProject(signal?: AbortSignal): Promise<JudgeSampleProjectResponse> {
+      return client.request<JudgeSampleProjectResponse>('/api/v1/projects/judge-sample', {
+        method: 'POST',
+        includeClaimToken: false,
+        signal,
+      })
     },
   }
 }
