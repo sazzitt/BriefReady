@@ -46,9 +46,19 @@ def _get_cached_groq_analyzer(
     api_key: str,
     model: str,
     timeout_seconds: float,
+    max_completion_tokens: int = 8192,
+    reasoning_effort: str = "low",
+    max_attempts: int = 2,
 ) -> GroqAIAnalyzer:
     """Create and reuse an open GroqAIAnalyzer client for the active configuration."""
-    cache_key = (api_key, model, timeout_seconds)
+    cache_key = (
+        api_key,
+        model,
+        timeout_seconds,
+        max_completion_tokens,
+        reasoning_effort,
+        max_attempts,
+    )
     cached = _analyzer_registry.get(cache_key)
     if cached is not None and not cached.is_closed:
         return cached
@@ -57,6 +67,9 @@ def _get_cached_groq_analyzer(
         api_key=api_key,
         model=model,
         timeout_seconds=timeout_seconds,
+        max_completion_tokens=max_completion_tokens,
+        reasoning_effort=reasoning_effort,
+        max_attempts=max_attempts,
     )
     _analyzer_registry[cache_key] = analyzer
     return analyzer
@@ -94,6 +107,9 @@ def get_configured_groq_analyzer() -> GroqAIAnalyzer | None:
         api_key=api_key_value,
         model=settings.groq_model,
         timeout_seconds=settings.groq_timeout_seconds,
+        max_completion_tokens=settings.groq_max_completion_tokens,
+        reasoning_effort=settings.groq_reasoning_effort,
+        max_attempts=settings.groq_retry_attempts,
     )
 
 

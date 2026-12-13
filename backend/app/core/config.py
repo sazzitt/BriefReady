@@ -76,6 +76,22 @@ class Settings(BaseSettings):
         le=300.0,
         description="Timeout in seconds for Groq API requests.",
     )
+    groq_max_completion_tokens: int = Field(
+        default=8192,
+        ge=1024,
+        le=32768,
+        description="Maximum completion tokens (including reasoning) requested per Groq JSON call.",
+    )
+    groq_reasoning_effort: Literal["low", "medium", "high"] = Field(
+        default="low",
+        description="Reasoning effort for Groq reasoning models (e.g. openai/gpt-oss-*) to prevent token exhaustion.",
+    )
+    groq_retry_attempts: int = Field(
+        default=2,
+        ge=1,
+        le=3,
+        description="Total completion attempts for transient Groq connection/5xx/JSON truncation errors.",
+    )
 
     # Client document upload, extraction, and private storage limits
     document_max_file_size_bytes: int = Field(

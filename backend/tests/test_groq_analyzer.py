@@ -349,3 +349,126 @@ class TestAnalyzeEndpointWithGroqWiring:
         assert resp_504.status_code == 504
         assert resp_504.json()["error"]["code"] == "AI_PROVIDER_TIMEOUT"
         analysis_service_module.clear_cached_analyzers()
+
+
+class TestGroqCompletionResilienceAndRetries:
+    """Regression tests for Groq truncation, schema failure, bounded retries, and recovery."""
+
+    @pytest.mark.anyio
+    async def test_recovers_after_json_validate_failed_truncation_with_boosted_tokens(self) -> None:
+        submitted_text = "Users can log in with email and password and make the dashboard super fast."
+        valid_json = json.dumps(_valid_groq_payload(submitted_text))
+        trunc_exc = groq.BadRequestError(
+            "max completion tokens reached",
+            response=_mock_httpx_response(400),
+            body={
+                "error": {
+                    "message": (
+                        "max completion tokens reached before generating a valid document: "
+                        "the output was truncated to fit max_completion_tokens"
+                    ),
+                    "type": "invalid_request_error",
+                    "code": "json_validate_failed",
+                    "failed_generation": '{"original_request": "secret_prompt_fragment',
+                }
+            },
+        )
+        create_mock = AsyncMock(side_effect=[trunc_exc, _mock_completion(valid_json)])
+        mock_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create_mock)))
+
+        analyzer = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            model="openai/gpt-oss-120b",
+            client=mock_client,
+            max_completion_tokens=4096,
+            reasoning_effort="low",
+            max_attempts=2,
+        )
+        result = await analyzer.analyze_request(ClientRequest(original_text=submitted_text))
+        assert result.total_requirements == 3
+        assert create_mock.await_count == 2
+        first_kwargs = create_mock.await_args_list[0].kwargs
+        second_kwargs = create_mock.await_args_list[1].kwargs
+        assert first_kwargs["max_completion_tokens"] == 4096
+        assert first_kwargs["reasoning_effort"] == "low"
+        assert second_kwargs["max_completion_tokens"] == 12288
+
+    @pytest.mark.anyio
+    async def test_json_validate_failed_schema_error_falls_back_to_json_object_strict_pydantic(self) -> None:
+        submitted_text = "Users can log in with email and password and make the dashboard super fast."
+        fenced_valid = "```json\n" + json.dumps(_valid_groq_payload(submitted_text)) + "\n```"
+        schema_exc = groq.BadRequestError(
+            "schema validation rejected",
+            response=_mock_httpx_response(400),
+            body={"error": {"message": "JSON schema mismatch", "code": "json_validate_failed"}},
+        )
+        create_mock = AsyncMock(side_effect=[schema_exc, _mock_completion(fenced_valid)])
+        mock_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create_mock)))
+
+        analyzer = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            model="openai/gpt-oss-120b",
+            client=mock_client,
+            max_attempts=2,
+        )
+        result = await analyzer.analyze_request(ClientRequest(original_text=submitted_text))
+        assert result.total_requirements == 3
+        assert create_mock.await_args_list[0].kwargs["response_format"]["type"] == "json_schema"
+        assert create_mock.await_args_list[1].kwargs["response_format"] == {"type": "json_object"}
+
+    @pytest.mark.anyio
+    async def test_truncation_exhaustion_empty_and_context_limit_fail_safely(self) -> None:
+        trunc_exc = groq.BadRequestError(
+            "max completion tokens reached",
+            response=_mock_httpx_response(400),
+            body={
+                "error": {
+                    "message": "max completion tokens reached before generating a valid document",
+                    "code": "json_validate_failed",
+                }
+            },
+        )
+        analyzer = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            client=_make_mock_groq_client(trunc_exc),
+            max_attempts=2,
+        )
+        with pytest.raises(AIProviderError, match="completion token limit"):
+            await analyzer.analyze_request(ClientRequest(original_text="Need a CRM app."))
+
+        # Context-length errors must fail immediately without redundant retry
+        ctx_exc = groq.BadRequestError(
+            "Please reduce context length",
+            response=_mock_httpx_response(400),
+            body={"error": {"message": "context length exceeded", "code": "context_length_exceeded"}},
+        )
+        ctx_mock = _make_mock_groq_client(ctx_exc)
+        analyzer_ctx = GroqAIAnalyzer(api_key="gsk_mock_only_key", client=ctx_mock, max_attempts=2)
+        with pytest.raises(AIProviderError, match="context limit"):
+            await analyzer_ctx.analyze_request(ClientRequest(original_text="Need a CRM app."))
+        assert ctx_mock.chat.completions.create.await_count == 1
+
+        # finish_reason == "length" raises clear error after retries exhaust
+        length_completion = SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason="length", message=SimpleNamespace(content='{"partial":'))]
+        )
+        analyzer_len = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            client=_make_mock_groq_client(length_completion),
+            max_attempts=2,
+        )
+        with pytest.raises(AIProviderError, match="completion token limit"):
+            await analyzer_len.analyze_request(ClientRequest(original_text="Need a CRM app."))
+
+        # Non-reasoning model skips reasoning_effort kwarg cleanly
+        submitted = "Users can log in with email and password and make the dashboard super fast."
+        non_reason_client = _make_mock_groq_client(_mock_completion(json.dumps(_valid_groq_payload(submitted))))
+        analyzer_llama = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            model="llama-3.3-70b-versatile",
+            client=non_reason_client,
+        )
+        await analyzer_llama.analyze_request(ClientRequest(original_text=submitted))
+        llama_kwargs = non_reason_client.chat.completions.create.await_args.kwargs
+        assert "reasoning_effort" not in llama_kwargs
+        assert llama_kwargs["max_completion_tokens"] == 8192
