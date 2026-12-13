@@ -2,22 +2,19 @@
 
 from __future__ import annotations
 
-from collections import deque
 from datetime import datetime, timedelta, timezone
-import threading
-import time
 from uuid import UUID
 
 import asyncpg
 from fastapi import Depends
 
 from app.core.config import Settings, settings
+from app.services.rate_limiter import SlidingWindowRateLimiter
 from app.core.exceptions import (
     AppException,
     ConflictError,
     ForbiddenError,
     NotFoundError,
-    RateLimitExceededError,
 )
 from app.db.context import generate_share_token, hash_share_token, share_transaction, tenant_transaction
 from app.repositories import (
@@ -49,49 +46,33 @@ _INVALID_OR_UNAVAILABLE_SHARE_MESSAGE = (
 )
 
 
-class PublicReviewRateLimiter:
-    """In-memory sliding-window rate limiter keyed strictly by client IP."""
+class PublicReviewRateLimiter(SlidingWindowRateLimiter):
+    """Sliding-window rate limiter keyed strictly by client IP."""
 
-    def __init__(self, *, max_requests: int = 60, window_seconds: int = 60) -> None:
-        self._max_requests = max(1, max_requests)
-        self._window_seconds = max(1, window_seconds)
-        self._buckets: dict[str, deque[float]] = {}
-        self._lock = threading.Lock()
-
-    def reset(self) -> None:
-        """Clear recorded timestamps (used in automated tests)."""
-        with self._lock:
-            self._buckets.clear()
+    def __init__(
+        self,
+        *,
+        max_requests: int = 60,
+        window_seconds: int = 60,
+        use_shared_store: bool = True,
+        fail_closed_on_store_error: bool = True,
+    ) -> None:
+        super().__init__(
+            scope="public_review",
+            max_requests=max_requests,
+            window_seconds=window_seconds,
+            exceeded_message="Too many client review requests. Please try again shortly.",
+            use_shared_store=use_shared_store,
+            fail_closed_on_store_error=fail_closed_on_store_error,
+        )
 
     def check(self, client_key: str) -> None:
-        """Record a request for client_key or raise HTTP 429 when limit exceeded."""
-        normalized_key = (client_key or "unknown").strip()[:128] or "unknown"
-        now = time.monotonic()
-        cutoff = now - self._window_seconds
+        """Record a request synchronously using the local window (for direct/unit callers)."""
+        self.check_local(client_key)
 
-        with self._lock:
-            timestamps = self._buckets.get(normalized_key)
-            if timestamps is None:
-                timestamps = deque()
-                self._buckets[normalized_key] = timestamps
-
-            while timestamps and timestamps[0] <= cutoff:
-                timestamps.popleft()
-
-            if len(timestamps) >= self._max_requests:
-                raise RateLimitExceededError(
-                    message="Too many client review requests. Please try again shortly.",
-                )
-
-            timestamps.append(now)
-
-            # Prune stale idle buckets opportunistically to keep memory bounded.
-            if len(self._buckets) > 4096:
-                stale_keys = [
-                    key for key, q in self._buckets.items() if not q or q[-1] <= cutoff
-                ]
-                for key in stale_keys:
-                    self._buckets.pop(key, None)
+    async def check_async(self, client_key: str) -> None:
+        """Record a request via PostgreSQL distributed store when pooled."""
+        await self.check_and_record_async(client_key)
 
 
 _shared_public_rate_limiter = PublicReviewRateLimiter(
@@ -331,7 +312,7 @@ class ClientReviewService:
         client_ip: str = "unknown",
     ) -> SharedReviewWorkspaceResponse:
         """Return safe read-only review workspace for a valid, active share link."""
-        self._rate_limiter.check(client_ip)
+        await self._rate_limiter.check_async(client_ip)
         async with share_transaction(share_token_hash) as conn:
             ctx = await self._review_repo.get_shared_context(
                 share_token_hash, connection=conn
@@ -372,7 +353,7 @@ class ClientReviewService:
         client_ip: str = "unknown",
     ) -> SharedBriefResponse:
         """Return read-only current brief for a valid share token."""
-        self._rate_limiter.check(client_ip)
+        await self._rate_limiter.check_async(client_ip)
         async with share_transaction(share_token_hash) as conn:
             ctx = await self._review_repo.get_shared_context(
                 share_token_hash, connection=conn
@@ -397,7 +378,7 @@ class ClientReviewService:
         client_ip: str = "unknown",
     ) -> SharedClarificationListResponse:
         """List clarifications for an active share link when permitted."""
-        self._rate_limiter.check(client_ip)
+        await self._rate_limiter.check_async(client_ip)
         async with share_transaction(share_token_hash) as conn:
             ctx = await self._review_repo.get_shared_context(
                 share_token_hash, connection=conn
@@ -429,7 +410,7 @@ class ClientReviewService:
         client_ip: str = "unknown",
     ) -> SharedClarificationItem:
         """Answer an outstanding clarification question belonging to the shared project."""
-        self._rate_limiter.check(client_ip)
+        await self._rate_limiter.check_async(client_ip)
         async with share_transaction(share_token_hash) as conn:
             ctx = await self._review_repo.get_shared_context(
                 share_token_hash, connection=conn
@@ -470,7 +451,7 @@ class ClientReviewService:
         client_ip: str = "unknown",
     ) -> SharedReviewSubmissionResponse:
         """Record an immutable APPROVED or CHANGES_REQUESTED review via SECURITY DEFINER RPC."""
-        self._rate_limiter.check(client_ip)
+        await self._rate_limiter.check_async(client_ip)
         async with share_transaction(share_token_hash) as conn:
             try:
                 created = await self._review_repo.submit_shared_review(

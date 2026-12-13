@@ -98,6 +98,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_DIR = REPO_ROOT / "supabase" / "migrations"
 VERSION_HISTORY_MIGRATION = MIGRATIONS_DIR / "20261212160000_brief_version_history.sql"
 DOC_INTELLIGENCE_MIGRATION = MIGRATIONS_DIR / "20261212170000_document_intelligence.sql"
+RATE_LIMIT_MIGRATION = MIGRATIONS_DIR / "20261213090000_distributed_rate_limiting.sql"
 
 
 def _now() -> datetime:
@@ -199,6 +200,7 @@ def ephemeral_review_pg_port() -> int:
                         ROUND3_MIGRATION,
                         VERSION_HISTORY_MIGRATION,
                         DOC_INTELLIGENCE_MIGRATION,
+                        RATE_LIMIT_MIGRATION,
                     ):
                         await conn.execute(mig.read_text(encoding="utf-8"))
                 finally:

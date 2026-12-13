@@ -96,6 +96,7 @@ from tests.test_security_migration import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_DIR = REPO_ROOT / "supabase" / "migrations"
 DOC_INTELLIGENCE_MIGRATION = MIGRATIONS_DIR / "20261212170000_document_intelligence.sql"
+RATE_LIMIT_MIGRATION = MIGRATIONS_DIR / "20261213090000_distributed_rate_limiting.sql"
 
 
 def _load_doc_sql() -> str:
@@ -1419,6 +1420,7 @@ def ephemeral_doc_pg_port() -> Iterator[int]:
                         ROUND3_MIGRATION,
                         VERSION_HISTORY_MIGRATION,
                         DOC_INTELLIGENCE_MIGRATION,
+                        RATE_LIMIT_MIGRATION,
                     ):
                         await conn.execute(mig.read_text(encoding="utf-8"))
                 finally:

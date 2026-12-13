@@ -82,8 +82,8 @@ export function AppLayout({
           onOpenAuthModal={() => setIsAuthModalOpen(true)}
         />
 
-        <main className="flex-1 p-4 lg:p-8">
-          <div className={cn('mx-auto w-full', SECTION_MAX_WIDTH[activeSection])}>
+        <main className="min-w-0 flex-1 p-4 lg:p-8">
+          <div className={cn('mx-auto w-full min-w-0', SECTION_MAX_WIDTH[activeSection])}>
             {children}
           </div>
         </main>

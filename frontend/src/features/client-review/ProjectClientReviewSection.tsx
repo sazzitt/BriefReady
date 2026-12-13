@@ -152,10 +152,10 @@ export function ProjectClientReviewSection({
     <section
       id="client-review-panel"
       aria-labelledby="client-review-heading"
-      className="rounded-[14px] border border-outline bg-ivory p-5 shadow-[0_4px_24px_rgba(23,23,23,0.04)] lg:p-7"
+      className="min-w-0 rounded-[14px] border border-outline bg-ivory p-4 shadow-[0_4px_24px_rgba(23,23,23,0.04)] sm:p-5 lg:p-7"
     >
-      <div className="flex flex-col justify-between gap-4 border-b border-outline-soft pb-5 sm:flex-row sm:items-start">
-        <div className="space-y-1.5">
+      <div className="flex min-w-0 flex-col justify-between gap-4 border-b border-outline-soft pb-5 sm:flex-row sm:items-start">
+        <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2
               id="client-review-heading"
@@ -440,9 +440,9 @@ export function ProjectClientReviewSection({
           <span>Loading share links and client review history...</span>
         </div>
       ) : (
-        <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <div className="mt-6 grid min-w-0 gap-6 lg:grid-cols-2">
           {/* Share Links Column */}
-          <div className="flex flex-col gap-3">
+          <div className="flex min-w-0 flex-col gap-3">
             <div className="flex items-center justify-between">
               <h3 className="text-[13px] font-semibold tracking-wide text-ink-muted uppercase">
                 Invitation Links ({shareLinks.length})
@@ -529,7 +529,7 @@ export function ProjectClientReviewSection({
           </div>
 
           {/* Client Review History Column */}
-          <div className="flex flex-col gap-3">
+          <div className="flex min-w-0 flex-col gap-3">
             <div className="flex items-center justify-between">
               <h3 className="text-[13px] font-semibold tracking-wide text-ink-muted uppercase">
                 Client Feedback &amp; Approvals ({totalReviews})

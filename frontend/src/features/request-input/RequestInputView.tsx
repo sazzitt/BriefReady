@@ -143,13 +143,13 @@ export function RequestInputView({
   return (
     <section
       aria-labelledby="request-input-heading"
-      className="flex flex-col gap-6 rounded-[14px] border border-outline bg-ivory/90 p-6 shadow-[0_4px_24px_rgba(23,23,23,0.05)] backdrop-blur-md lg:p-8"
+      className="flex min-w-0 flex-col gap-6 rounded-[14px] border border-outline bg-ivory/90 p-4 shadow-[0_4px_24px_rgba(23,23,23,0.05)] backdrop-blur-md sm:p-6 lg:p-8"
     >
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-        <div className="flex max-w-prose flex-col gap-1">
+      <div className="flex min-w-0 flex-col justify-between gap-4 sm:flex-row sm:items-start">
+        <div className="flex min-w-0 max-w-prose flex-col gap-1">
           <h1
             id="request-input-heading"
-            className="text-[24px] font-semibold leading-[32px] tracking-[-0.4px] text-ink text-balance"
+            className="break-words text-[20px] font-semibold leading-[28px] tracking-[-0.4px] text-ink text-balance sm:text-[24px] sm:leading-[32px]"
           >
             Client Request Input
           </h1>
@@ -301,7 +301,7 @@ export function RequestInputView({
             <button
               type="submit"
               disabled={isGenerating}
-              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-[8px] bg-primary px-6 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60"
+              className="inline-flex max-w-full items-center justify-center gap-2 rounded-[8px] bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60 sm:px-6"
             >
               {isGenerating ? (
                 <Loader2

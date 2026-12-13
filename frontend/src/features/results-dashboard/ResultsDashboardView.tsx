@@ -144,12 +144,12 @@ export function ResultsDashboardView({
   ).length
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-6">
       {/* Project Overview Header */}
-      <section className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-        <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[24px] font-semibold leading-[32px] tracking-[-0.4px] text-ink text-balance">
+      <section className="flex min-w-0 flex-col justify-between gap-4 md:flex-row md:items-center">
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <h1 className="min-w-0 break-words text-[20px] font-semibold leading-[28px] tracking-[-0.4px] text-ink text-balance sm:text-[24px] sm:leading-[32px]">
               {workspace.project.title}
             </h1>
             <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-champagne/60 bg-champagne-soft px-2.5 py-1 text-[12px] font-medium text-ink">
@@ -270,8 +270,8 @@ export function ResultsDashboardView({
       </section>
 
       {/* Main Grid: Extracted Requirements (8 cols) + Recent Projects & Status (4 cols) */}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        <section className="flex flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)] lg:col-span-8">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-12">
+        <section className="flex min-w-0 flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-4 shadow-[0_2px_12px_rgba(23,23,23,0.04)] sm:p-6 lg:col-span-8">
           <div className="flex flex-col justify-between gap-3 border-b border-outline-soft pb-4 xl:flex-row xl:items-center">
             <div className="min-w-0">
               <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
@@ -413,7 +413,7 @@ export function ResultsDashboardView({
         </section>
 
         {/* Right Column: Recent Projects & Activity Summary */}
-        <div className="flex flex-col gap-6 lg:col-span-4">
+        <div className="flex min-w-0 flex-col gap-6 lg:col-span-4">
           <section className="flex flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
             <div className="flex items-center justify-between">
               <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">

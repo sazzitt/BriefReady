@@ -54,7 +54,7 @@ export function AppHeader({
     Boolean(onClaimProject)
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-outline bg-ivory/80 px-4 backdrop-blur-md lg:px-8">
+    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-outline bg-ivory/80 px-3 backdrop-blur-md sm:gap-4 sm:px-4 lg:px-8">
       <div className="flex min-w-0 items-center gap-2.5">
         <button
           type="button"
@@ -97,7 +97,7 @@ export function AppHeader({
         </nav>
       </div>
 
-      <div className="flex items-center gap-2.5">
+      <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
         <label className="relative hidden w-60 items-center md:flex">
           <Search
             className="pointer-events-none absolute left-3 size-4 text-ink-muted"
@@ -118,14 +118,15 @@ export function AppHeader({
             type="button"
             disabled={isClaiming}
             onClick={onClaimProject}
-            className="inline-flex items-center gap-1.5 rounded-[8px] border border-champagne bg-champagne-soft px-3 py-1.5 text-[13px] font-medium text-ink transition-colors hover:bg-champagne/30 disabled:opacity-60"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-champagne bg-champagne-soft px-2.5 py-1.5 text-[12px] font-medium text-ink transition-colors hover:bg-champagne/30 disabled:opacity-60 sm:px-3 sm:text-[13px]"
           >
             {isClaiming ? (
               <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
             ) : (
               <BookmarkCheck className="size-3.5 text-primary" aria-hidden="true" />
             )}
-            <span>Claim Project</span>
+            <span className="sm:hidden">Claim</span>
+            <span className="hidden sm:inline">Claim Project</span>
           </button>
         ) : null}
 
@@ -141,7 +142,7 @@ export function AppHeader({
               onClick={() => {
                 void signOut()
               }}
-              className="inline-flex items-center gap-1.5 rounded-[8px] border border-outline bg-ivory/90 px-3 py-1.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-outline bg-ivory/90 px-2.5 py-1.5 text-[12px] font-medium text-ink transition-colors hover:bg-cream-low sm:px-3 sm:text-[13px]"
             >
               <LogOut className="size-3.5" aria-hidden="true" />
               <span>Sign Out</span>
@@ -156,7 +157,7 @@ export function AppHeader({
                 ? 'Sign in or create an account'
                 : 'Configure Supabase Auth environment variables'
             }
-            className="inline-flex items-center gap-1.5 rounded-[8px] border border-outline bg-ivory/90 px-3 py-1.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-outline bg-ivory/90 px-2.5 py-1.5 text-[12px] font-medium text-ink transition-colors hover:bg-cream-low sm:px-3 sm:text-[13px]"
           >
             <LogIn className="size-3.5" aria-hidden="true" />
             <span>Sign In</span>

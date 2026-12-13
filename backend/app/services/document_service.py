@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import logging
-import time
-from collections import defaultdict, deque
 from uuid import UUID, uuid4
 
 from fastapi import Depends
@@ -35,32 +33,41 @@ from app.services.document_extractor import (
     validate_upload,
 )
 from app.services.document_storage import PrivateDocumentStorage
+from app.services.rate_limiter import SlidingWindowRateLimiter
 
 logger = logging.getLogger(__name__)
 
 
-class UploadRateLimiter:
-    """In-memory per-actor sliding-window limiter for document upload and reprocess calls."""
+class UploadRateLimiter(SlidingWindowRateLimiter):
+    """Per-actor sliding-window limiter for document upload and reprocess calls."""
 
-    def __init__(self, *, max_requests: int, window_seconds: int) -> None:
-        self._max_requests = max(1, max_requests)
-        self._window_seconds = max(1, window_seconds)
-        self._buckets: dict[str, deque[float]] = defaultdict(deque)
+    def __init__(
+        self,
+        *,
+        max_requests: int,
+        window_seconds: int,
+        use_shared_store: bool = True,
+        fail_closed_on_store_error: bool = True,
+    ) -> None:
+        super().__init__(
+            scope="document_upload",
+            max_requests=max_requests,
+            window_seconds=window_seconds,
+            exceeded_message=(
+                "Document upload rate limit exceeded. Please wait before uploading again."
+            ),
+            use_shared_store=use_shared_store,
+            fail_closed_on_store_error=fail_closed_on_store_error,
+        )
 
     def check_and_record(self, actor_key: str) -> None:
-        now = time.monotonic()
-        cutoff = now - self._window_seconds
-        bucket = self._buckets[actor_key]
-        while bucket and bucket[0] <= cutoff:
-            bucket.popleft()
-        if len(bucket) >= self._max_requests:
-            raise RateLimitExceededError(
-                message="Document upload rate limit exceeded. Please wait before uploading again.",
-            )
-        bucket.append(now)
+        self.check_local(actor_key)
+
+    async def check_and_record_async(self, actor_key: str) -> None:
+        await super().check_and_record_async(actor_key)
 
     def clear(self) -> None:
-        self._buckets.clear()
+        self.reset()
 
 
 _default_upload_limiter = UploadRateLimiter(
@@ -186,7 +193,7 @@ class DocumentIntelligenceService:
         upload: AsyncReadableUpload,
     ) -> DocumentSummaryResponse:
         """Validate, privately store, record PENDING->PROCESSING->COMPLETED/OCR_REQUIRED/FAILED."""
-        self._rate_limiter.check_and_record(_actor_rate_key(actor))
+        await self._rate_limiter.check_and_record_async(_actor_rate_key(actor))
 
         # Check project access early (uniform 404 for cross-tenant or unknown project)
         await self._require_owned_project(actor, project_id)
@@ -353,7 +360,7 @@ class DocumentIntelligenceService:
         document_id: UUID,
     ) -> DocumentSummaryResponse:
         """Retry text extraction from private storage for an owned document."""
-        self._rate_limiter.check_and_record(_actor_rate_key(actor))
+        await self._rate_limiter.check_and_record_async(_actor_rate_key(actor))
 
         async with tenant_transaction(
             actor_user_id=actor.user_id,

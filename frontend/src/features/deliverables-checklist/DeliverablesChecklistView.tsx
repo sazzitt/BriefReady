@@ -43,20 +43,20 @@ export function DeliverablesChecklistView({
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-6">
       {/* Header & Overall Progress */}
-      <section className="flex flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div className="flex flex-col gap-1">
-            <h1 className="text-[24px] font-semibold leading-[32px] tracking-[-0.4px] text-ink">
+      <section className="flex min-w-0 flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-4 shadow-[0_2px_12px_rgba(23,23,23,0.04)] sm:p-6">
+        <div className="flex min-w-0 flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-col gap-1">
+            <h1 className="break-words text-[20px] font-semibold leading-[28px] tracking-[-0.4px] text-ink sm:text-[24px] sm:leading-[32px]">
               Deliverables Checklist
             </h1>
-            <p className="text-[14px] text-ink-muted tabular-nums">
+            <p className="break-words text-[14px] text-ink-muted tabular-nums">
               {projectTitle} · {totalCount} mapped artifacts ({completedCount} completed)
             </p>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <div className="text-left sm:text-right">
               <span className="block text-[24px] font-semibold leading-[28px] text-ink tabular-nums">
                 {progressPercent}%
@@ -103,7 +103,7 @@ export function DeliverablesChecklistView({
               <article
                 key={item.db_id}
                 className={cn(
-                  'flex h-full flex-col justify-between gap-4 rounded-[14px] border bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)] transition-colors',
+                  'flex h-full min-w-0 flex-col justify-between gap-4 rounded-[14px] border bg-ivory p-4 shadow-[0_2px_12px_rgba(23,23,23,0.04)] transition-colors sm:p-6',
                   item.completed ? 'border-olive/40' : 'border-outline',
                 )}
               >

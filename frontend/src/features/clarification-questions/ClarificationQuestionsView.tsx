@@ -101,21 +101,21 @@ export function ClarificationQuestionsView({
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-6">
       {/* Header & Filter Tabs */}
-      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-[24px] font-semibold leading-[32px] tracking-[-0.4px] text-ink">
+      <section className="flex min-w-0 flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 className="break-words text-[20px] font-semibold leading-[28px] tracking-[-0.4px] text-ink sm:text-[24px] sm:leading-[32px]">
             Clarification Questions
           </h1>
-          <p className="text-[14px] text-ink-muted">
+          <p className="break-words text-[14px] text-ink-muted">
             Resolve scope ambiguities surfaced from {projectTitle}.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <div
-            className="flex items-center gap-1.5"
+            className="flex flex-wrap items-center gap-1.5"
             role="tablist"
             aria-label="Filter questions"
           >
@@ -196,7 +196,7 @@ export function ClarificationQuestionsView({
             <article
               key={item.db_id}
               className={cn(
-                'flex flex-col gap-4 rounded-[14px] border border-outline p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]',
+                'flex min-w-0 flex-col gap-4 rounded-[14px] border border-outline p-4 shadow-[0_2px_12px_rgba(23,23,23,0.04)] sm:p-6',
                 item.answered ? 'bg-ivory/75' : 'bg-ivory',
               )}
             >

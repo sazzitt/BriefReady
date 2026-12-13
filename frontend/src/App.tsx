@@ -258,7 +258,7 @@ export function App() {
           void claimCurrentAnonymousProject()
         }}
       >
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           {authError ? (
             <WorkspaceNotice
               variant="error"
