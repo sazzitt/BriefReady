@@ -55,6 +55,22 @@ def _is_supabase_not_found(response: httpx.Response) -> bool:
     return status_code == "404" or "not_found" in error or "not found" in message
 
 
+_STORAGE_HTTP_CLIENTS_BY_LOOP: dict[tuple[int, float], httpx.AsyncClient] = {}
+
+
+def _get_shared_storage_http_client(timeout_seconds: float) -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    key = (id(loop), timeout_seconds)
+    client = _STORAGE_HTTP_CLIENTS_BY_LOOP.get(key)
+    if client is not None and not client.is_closed:
+        return client
+    if len(_STORAGE_HTTP_CLIENTS_BY_LOOP) > 8:
+        _STORAGE_HTTP_CLIENTS_BY_LOOP.clear()
+    client = httpx.AsyncClient(timeout=timeout_seconds)
+    _STORAGE_HTTP_CLIENTS_BY_LOOP[key] = client
+    return client
+
+
 class SupabasePrivateStorageBackend:
     """Async private object adapter for Supabase Storage REST API using service-role auth."""
 
@@ -130,8 +146,8 @@ class SupabasePrivateStorageBackend:
                 content=content,
                 timeout=self._timeout_seconds,
             )
-        async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
-            return await client.request(method, url, headers=headers, content=content)
+        client = _get_shared_storage_http_client(self._timeout_seconds)
+        return await client.request(method, url, headers=headers, content=content)
 
     async def save_bytes(self, storage_key: str, content: bytes) -> None:
         """Upload raw document bytes privately with octet-stream isolation."""

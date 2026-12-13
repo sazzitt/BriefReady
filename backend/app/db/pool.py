@@ -12,6 +12,12 @@ from app.core.exceptions import ServiceUnavailableError
 logger = logging.getLogger(__name__)
 
 _db_pool: asyncpg.Pool | None = None
+_pool_epoch: int = 0
+
+
+def get_pool_epoch() -> int:
+    """Return a monotonically increasing counter bumped whenever the DB pool resets."""
+    return _pool_epoch
 
 
 async def init_db_pool(app_settings: Settings | None = None) -> asyncpg.Pool | None:
@@ -83,10 +89,11 @@ def is_db_pool_ready() -> bool:
 
 async def close_db_pool() -> None:
     """Close the active asyncpg pool safely and idempotently during shutdown."""
-    global _db_pool
+    global _db_pool, _pool_epoch
 
     pool = _db_pool
     _db_pool = None
+    _pool_epoch += 1
     if pool is None:
         return
 
@@ -106,5 +113,6 @@ async def close_db_pool() -> None:
 
 def reset_db_pool_state() -> None:
     """Clear the pool reference synchronously (intended for unit test isolation)."""
-    global _db_pool
+    global _db_pool, _pool_epoch
     _db_pool = None
+    _pool_epoch += 1

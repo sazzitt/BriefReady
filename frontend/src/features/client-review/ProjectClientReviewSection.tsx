@@ -1,16 +1,20 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
   Check,
+  CheckCheck,
   CheckCircle2,
   Clock,
   Copy,
+  HelpCircle,
   Link2,
   Loader2,
   MessageSquareText,
   Plus,
   RefreshCw,
+  Reply,
   RotateCcw,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -19,13 +23,18 @@ import {
 import type { EphemeralShareInvite } from '@/hooks/useProjectClientReview'
 import {
   formatApprovalStatusMeta,
+  formatClientClarificationStatusMeta,
   formatReviewDateTime,
   formatShareLinkStatusMeta,
+  validateCommentSubmission,
 } from '@/lib/client-review-helpers'
 import { cn } from '@/lib/utils'
 import type {
   ApprovalStatus,
   OwnerBriefReviewItem,
+  OwnerClarificationRequestItem,
+  OwnerCommentCreateRequest,
+  OwnerCommentItem,
   ShareLinkCreateRequest,
   ShareLinkSummary,
 } from '@/types'
@@ -34,10 +43,14 @@ interface ProjectClientReviewSectionProps {
   approvalStatus: ApprovalStatus
   shareLinks: ShareLinkSummary[]
   reviews: OwnerBriefReviewItem[]
+  comments: OwnerCommentItem[]
+  unreadClientCommentCount: number
+  clarificationRequests: OwnerClarificationRequestItem[]
   totalReviews: number
   hasMoreReviews: boolean
   isLoading: boolean
   isCreating: boolean
+  isPostingComment: boolean
   isLoadingMoreReviews: boolean
   mutatingLinkIds: Set<string>
   loadError: string | null
@@ -49,6 +62,9 @@ interface ProjectClientReviewSectionProps {
   onRefreshLinkStatus: (shareLinkId: string) => Promise<void>
   onRevokeLink: (shareLinkId: string) => Promise<boolean>
   onLoadMoreReviews: () => Promise<void>
+  onCreateOwnerComment: (payload: OwnerCommentCreateRequest) => Promise<boolean>
+  onMarkCommentsRead: (shareLinkId?: string) => Promise<void>
+  onNavigateToClarifications?: () => void
   onDismissInvite: () => void
   onClearFeedback: () => void
 }
@@ -59,10 +75,14 @@ export function ProjectClientReviewSection({
   approvalStatus,
   shareLinks,
   reviews,
+  comments,
+  unreadClientCommentCount,
+  clarificationRequests,
   totalReviews,
   hasMoreReviews,
   isLoading,
   isCreating,
+  isPostingComment,
   isLoadingMoreReviews,
   mutatingLinkIds,
   loadError,
@@ -74,6 +94,9 @@ export function ProjectClientReviewSection({
   onRefreshLinkStatus,
   onRevokeLink,
   onLoadMoreReviews,
+  onCreateOwnerComment,
+  onMarkCommentsRead,
+  onNavigateToClarifications,
   onDismissInvite,
   onClearFeedback,
 }: ProjectClientReviewSectionProps) {
@@ -85,6 +108,12 @@ export function ProjectClientReviewSection({
   const [copiedInvite, setCopiedInvite] = useState(false)
   const [revokeCandidate, setRevokeCandidate] = useState<ShareLinkSummary | null>(null)
   const [formValidationError, setFormValidationError] = useState<string | null>(null)
+
+  const [selectedThreadLinkId, setSelectedThreadLinkId] = useState<string>('all')
+  const [replyTarget, setReplyTarget] = useState<OwnerCommentItem | null>(null)
+  const [targetShareLinkId, setTargetShareLinkId] = useState<string>('')
+  const [commentBody, setCommentBody] = useState('')
+  const [commentError, setCommentError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!revokeCandidate) {
@@ -100,6 +129,57 @@ export function ProjectClientReviewSection({
   }, [revokeCandidate])
 
   const statusMeta = formatApprovalStatusMeta(approvalStatus)
+  const activeShareLinks = useMemo(
+    () => shareLinks.filter((link) => link.status === 'ACTIVE'),
+    [shareLinks],
+  )
+  const commentsById = useMemo(
+    () => new Map(comments.map((comment) => [comment.id, comment])),
+    [comments],
+  )
+  const visibleComments = useMemo(
+    () =>
+      selectedThreadLinkId === 'all'
+        ? comments
+        : comments.filter((item) => item.share_link_id === selectedThreadLinkId),
+    [comments, selectedThreadLinkId],
+  )
+  const resolvedTargetLinkId =
+    replyTarget?.share_link_id ??
+    (targetShareLinkId && activeShareLinks.some((link) => link.id === targetShareLinkId)
+      ? targetShareLinkId
+      : activeShareLinks[0]?.id ?? '')
+  const openClarificationReqCount = useMemo(
+    () => clarificationRequests.filter((item) => item.status === 'OPEN').length,
+    [clarificationRequests],
+  )
+
+  async function handleSubmitOwnerComment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setCommentError(null)
+    if (!resolvedTargetLinkId) {
+      setCommentError('An active share link is required before posting a reply.')
+      return
+    }
+    const validation = validateCommentSubmission({
+      authorName: 'Project Owner',
+      body: commentBody,
+      requireAuthorName: false,
+    })
+    if (!validation.valid) {
+      setCommentError(validation.error)
+      return
+    }
+    const ok = await onCreateOwnerComment({
+      share_link_id: resolvedTargetLinkId,
+      parent_comment_id: replyTarget?.id ?? null,
+      body: validation.normalized.body,
+    })
+    if (ok) {
+      setCommentBody('')
+      setReplyTarget(null)
+    }
+  }
 
   async function handleSubmitNewLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -613,6 +693,304 @@ export function ProjectClientReviewSection({
           </div>
         </div>
       )}
+
+      {!isLoading ? (
+        <div className="mt-6 grid min-w-0 gap-6 border-t border-outline-soft pt-6 lg:grid-cols-3">
+          {/* Two-Way Client Discussion Thread */}
+          <div className="flex min-w-0 flex-col gap-3 lg:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[13px] font-semibold tracking-wide text-ink-muted uppercase">
+                  Client Discussion Thread ({comments.length})
+                </h3>
+                {unreadClientCommentCount > 0 ? (
+                  <span className="rounded-full border border-champagne bg-champagne/20 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-ink uppercase">
+                    {unreadClientCommentCount} Unread Client
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {shareLinks.length > 1 ? (
+                  <select
+                    aria-label="Filter comments by share link"
+                    value={selectedThreadLinkId}
+                    onChange={(e) => setSelectedThreadLinkId(e.target.value)}
+                    className="rounded-[6px] border border-outline bg-ivory-high px-2.5 py-1 text-[12px] text-ink outline-none focus:border-primary"
+                  >
+                    <option value="all">All Links ({comments.length})</option>
+                    {shareLinks.map((link) => (
+                      <option key={link.id} value={link.id}>
+                        {link.label || 'Untitled Review Link'}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+
+                {unreadClientCommentCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void onMarkCommentsRead(
+                        selectedThreadLinkId === 'all' ? undefined : selectedThreadLinkId,
+                      )
+                    }}
+                    className="inline-flex items-center gap-1 rounded-[6px] border border-outline bg-ivory-high px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-cream-low"
+                  >
+                    <CheckCheck className="size-3.5 text-olive" aria-hidden="true" />
+                    <span>Mark Read</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {visibleComments.length === 0 ? (
+              <div className="rounded-[10px] border border-dashed border-outline bg-ivory-high p-4 text-[13px] text-ink-muted">
+                No conversation messages yet. Client comments and your replies will appear here
+                chronologically.
+              </div>
+            ) : (
+              <ul className="space-y-2.5">
+                {visibleComments.map((item) => {
+                  const parentComment = item.parent_comment_id
+                    ? commentsById.get(item.parent_comment_id)
+                    : undefined
+                  const isUnreadClient =
+                    item.author_role === 'CLIENT' && item.owner_read_at === null
+                  const linkStillActive = shareLinks.some(
+                    (link) => link.id === item.share_link_id && link.status === 'ACTIVE',
+                  )
+
+                  return (
+                    <li
+                      key={item.id}
+                      className={cn(
+                        'rounded-[10px] border p-3.5',
+                        item.author_role === 'OWNER'
+                          ? 'border-champagne/45 bg-ivory'
+                          : isUnreadClient
+                            ? 'border-champagne bg-ivory-high'
+                            : 'border-outline bg-ivory-high',
+                      )}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={cn(
+                              'rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase',
+                              item.author_role === 'OWNER'
+                                ? 'border-primary bg-primary text-ivory'
+                                : 'border-outline bg-cream-low text-ink',
+                            )}
+                          >
+                            {item.author_role === 'OWNER' ? 'Project Owner' : 'Client'}
+                          </span>
+                          <span className="text-[13px] font-medium text-ink">
+                            {item.author_name}
+                          </span>
+                          {item.share_link_label ? (
+                            <span className="rounded bg-cream-low px-1.5 py-0.5 text-[11px] text-ink-muted">
+                              {item.share_link_label}
+                            </span>
+                          ) : null}
+                          {isUnreadClient ? (
+                            <span className="rounded-full bg-champagne/25 px-2 py-0.5 text-[10px] font-semibold uppercase text-ink">
+                              New
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-ink-muted">
+                            {formatReviewDateTime(item.created_at)}
+                          </span>
+                          {linkStillActive ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReplyTarget(item)
+                                setTargetShareLinkId(item.share_link_id)
+                                setCommentError(null)
+                              }}
+                              className="inline-flex items-center gap-1 rounded-[6px] border border-outline bg-ivory px-2 py-0.5 text-[11px] font-medium text-ink hover:bg-cream-low"
+                            >
+                              <Reply className="size-3" aria-hidden="true" />
+                              <span>Reply</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {parentComment ? (
+                        <div className="mt-2 rounded-[6px] border-l-2 border-champagne bg-cream-low/60 px-2.5 py-1.5 text-[12px] text-ink-muted">
+                          <span className="font-medium text-ink">
+                            Replying to {parentComment.author_name}:
+                          </span>{' '}
+                          <span className="line-clamp-2">{parentComment.body}</span>
+                        </div>
+                      ) : null}
+
+                      <p className="mt-2 break-words whitespace-pre-wrap text-[13px] leading-[19px] text-ink">
+                        {item.body}
+                      </p>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+
+            {/* Owner Reply Composer */}
+            {activeShareLinks.length > 0 ? (
+              <form
+                onSubmit={handleSubmitOwnerComment}
+                className="rounded-[10px] border border-outline bg-ivory-high p-3.5"
+              >
+                {replyTarget ? (
+                  <div className="mb-2 flex items-center justify-between gap-2 rounded-[6px] border border-champagne/50 bg-ivory px-2.5 py-1.5 text-[12px] text-ink">
+                    <span className="truncate">
+                      Replying to <strong>{replyTarget.author_name}</strong>:{' '}
+                      {replyTarget.body}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setReplyTarget(null)}
+                      aria-label="Cancel reply target"
+                      className="rounded p-0.5 text-ink-muted hover:text-ink"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : activeShareLinks.length > 1 ? (
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <label
+                      htmlFor="owner-comment-link-select"
+                      className="text-[12px] font-medium text-ink-muted"
+                    >
+                      Post to link thread:
+                    </label>
+                    <select
+                      id="owner-comment-link-select"
+                      value={resolvedTargetLinkId}
+                      onChange={(e) => setTargetShareLinkId(e.target.value)}
+                      className="rounded-[6px] border border-outline bg-ivory px-2.5 py-1 text-[12px] text-ink outline-none focus:border-primary"
+                    >
+                      {activeShareLinks.map((link) => (
+                        <option key={link.id} value={link.id}>
+                          {link.label || 'Untitled Review Link'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+
+                <label htmlFor="owner-comment-input" className="sr-only">
+                  Reply to client thread
+                </label>
+                <textarea
+                  id="owner-comment-input"
+                  rows={2}
+                  maxLength={4000}
+                  disabled={isPostingComment}
+                  value={commentBody}
+                  onChange={(e) => setCommentBody(e.target.value)}
+                  placeholder="Write a reply visible to the client on this share link..."
+                  className="w-full rounded-[8px] border border-outline bg-ivory px-3 py-2 text-[13px] text-ink outline-none focus:border-primary disabled:opacity-60"
+                />
+
+                {commentError ? (
+                  <p role="alert" className="mt-1.5 text-[12px] text-terracotta-fg">
+                    {commentError}
+                  </p>
+                ) : null}
+
+                <div className="mt-2 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={isPostingComment}
+                    className="inline-flex items-center gap-1.5 rounded-[8px] bg-primary px-3.5 py-1.5 text-[12px] font-medium text-ivory hover:bg-sidebar-surface disabled:opacity-60"
+                  >
+                    {isPostingComment ? (
+                      <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Send className="size-3.5 text-champagne" aria-hidden="true" />
+                    )}
+                    <span>{replyTarget ? 'Send Reply' : 'Post Owner Comment'}</span>
+                  </button>
+                </div>
+              </form>
+            ) : shareLinks.length > 0 ? (
+              <p className="text-[12px] text-ink-muted">
+                Existing links are expired or revoked. Create a new active share link to continue the
+                live conversation.
+              </p>
+            ) : null}
+          </div>
+
+          {/* Client-Initiated Clarification Requests Snapshot */}
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[13px] font-semibold tracking-wide text-ink-muted uppercase">
+                Client Questions ({clarificationRequests.length})
+              </h3>
+              {openClarificationReqCount > 0 ? (
+                <span className="rounded-full border border-terracotta/40 bg-terracotta-bg px-2 py-0.5 text-[10px] font-semibold uppercase text-terracotta-fg">
+                  {openClarificationReqCount} Open
+                </span>
+              ) : null}
+            </div>
+
+            {clarificationRequests.length === 0 ? (
+              <div className="rounded-[10px] border border-dashed border-outline bg-ivory-high p-4 text-[13px] text-ink-muted">
+                No client-submitted clarification requests yet. Questions asked by clients on active
+                links appear here and in the Clarifications tab.
+              </div>
+            ) : (
+              <ul className="space-y-2.5">
+                {clarificationRequests.slice(0, 4).map((reqItem) => {
+                  const reqStatusMeta = formatClientClarificationStatusMeta(reqItem.status)
+                  return (
+                    <li
+                      key={reqItem.id}
+                      className="rounded-[10px] border border-outline bg-ivory-high p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="text-[12px] font-medium text-ink">
+                          {reqItem.requester_name}
+                        </span>
+                        <span
+                          className={cn(
+                            'rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase',
+                            reqStatusMeta.badgeClass,
+                          )}
+                        >
+                          {reqStatusMeta.label}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 line-clamp-2 text-[13px] text-ink">{reqItem.question}</p>
+                      {reqItem.owner_response ? (
+                        <p className="mt-1.5 line-clamp-2 rounded bg-ivory px-2 py-1 text-[12px] text-ink-muted">
+                          Answer: {reqItem.owner_response}
+                        </p>
+                      ) : null}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+
+            {onNavigateToClarifications ? (
+              <button
+                type="button"
+                onClick={onNavigateToClarifications}
+                className="inline-flex items-center justify-center gap-1.5 rounded-[8px] border border-outline bg-ivory-high px-3.5 py-2 text-[12px] font-medium text-ink hover:bg-cream-low"
+              >
+                <HelpCircle className="size-3.5 text-champagne" aria-hidden="true" />
+                <span>Manage Client Clarifications</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {/* Revoke Confirmation Dialog */}
       {revokeCandidate ? (

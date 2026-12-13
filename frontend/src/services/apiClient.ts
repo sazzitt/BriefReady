@@ -52,8 +52,11 @@ export interface ApiRequestOptions {
   includeAuth?: boolean
   includeClaimToken?: boolean
   signal?: AbortSignal
+  timeoutMs?: number
   onUploadProgress?: (percent: number) => void
 }
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 25_000
 
 function isErrorResponsePayload(value: unknown): value is ErrorResponse {
   if (!value || typeof value !== 'object') {
@@ -125,6 +128,10 @@ export function createApiClient(config: ApiClientConfig) {
 
     const normalizedPath = path.startsWith('/') ? path : `/${path}`
     const url = `${baseUrl}${normalizedPath}`
+    const effectiveTimeoutMs =
+      typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+        ? options.timeoutMs
+        : DEFAULT_REQUEST_TIMEOUT_MS
 
     if (
       isFormDataBody &&
@@ -135,6 +142,7 @@ export function createApiClient(config: ApiClientConfig) {
       const xhrResponse = await new Promise<Response>((resolve, reject) => {
         const xhr = new XMLHttpRequest()
         xhr.open(options.method ?? 'POST', url, true)
+        xhr.timeout = effectiveTimeoutMs
         for (const [key, val] of Object.entries(headers)) {
           xhr.setRequestHeader(key, val)
         }
@@ -151,6 +159,15 @@ export function createApiClient(config: ApiClientConfig) {
         xhr.onerror = () => {
           reject(new Error('Network request failed during upload.'))
         }
+        xhr.ontimeout = () => {
+          reject(
+            new BriefReadyApiError({
+              status: 408,
+              code: 'REQUEST_TIMEOUT',
+              message: 'Document upload timed out. Please check your connection and try again.',
+            }),
+          )
+        }
         xhr.onabort = () => {
           reject(new DOMException('Upload aborted', 'AbortError'))
         }
@@ -164,6 +181,9 @@ export function createApiClient(config: ApiClientConfig) {
         }
         xhr.send(options.body as FormData)
       }).catch((err: unknown) => {
+        if (err instanceof BriefReadyApiError) {
+          throw err
+        }
         const message =
           err instanceof Error && err.message
             ? `Network request failed: ${err.message}`
@@ -175,6 +195,24 @@ export function createApiClient(config: ApiClientConfig) {
         })
       })
       return { response: xhrResponse, accessTokenUsed }
+    }
+
+    const timeoutController = new AbortController()
+    let didTimeout = false
+    const timerId = setTimeout(() => {
+      didTimeout = true
+      timeoutController.abort()
+    }, effectiveTimeoutMs)
+
+    const onCallerAbort = () => {
+      timeoutController.abort()
+    }
+    if (options.signal) {
+      if (options.signal.aborted) {
+        clearTimeout(timerId)
+        throw new DOMException('Request aborted', 'AbortError')
+      }
+      options.signal.addEventListener('abort', onCallerAbort, { once: true })
     }
 
     let response: Response
@@ -190,9 +228,16 @@ export function createApiClient(config: ApiClientConfig) {
         method: options.method ?? 'GET',
         headers,
         body: serializedBody,
-        signal: options.signal,
+        signal: timeoutController.signal,
       })
     } catch (err) {
+      if (didTimeout && !options.signal?.aborted) {
+        throw new BriefReadyApiError({
+          status: 408,
+          code: 'REQUEST_TIMEOUT',
+          message: 'The request timed out while waiting for BriefReady API. Please retry.',
+        })
+      }
       if (
         options.signal?.aborted ||
         (err instanceof Error && err.name === 'AbortError')
@@ -208,6 +253,9 @@ export function createApiClient(config: ApiClientConfig) {
         code: 'NETWORK_ERROR',
         message,
       })
+    } finally {
+      clearTimeout(timerId)
+      options.signal?.removeEventListener('abort', onCallerAbort)
     }
 
     return { response, accessTokenUsed }

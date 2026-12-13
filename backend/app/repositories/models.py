@@ -30,6 +30,8 @@ DocumentExtractionStatus = Literal[
 ApprovalStatus = Literal["NONE", "PENDING_REVIEW", "APPROVED", "CHANGES_REQUESTED"]
 ReviewDecision = Literal["APPROVED", "CHANGES_REQUESTED"]
 ShareLinkStatus = Literal["ACTIVE", "EXPIRED", "REVOKED"]
+CommentAuthorRole = Literal["CLIENT", "OWNER"]
+ClientClarificationStatus = Literal["OPEN", "ANSWERED", "RESOLVED"]
 
 VALID_PROJECT_STATUSES: frozenset[str] = frozenset(
     {"DRAFT", "ANALYZED", "IN_CLARIFICATION", "BRIEF_READY", "ARCHIVED"}
@@ -45,6 +47,10 @@ VALID_APPROVAL_STATUSES: frozenset[str] = frozenset(
     {"NONE", "PENDING_REVIEW", "APPROVED", "CHANGES_REQUESTED"}
 )
 VALID_REVIEW_DECISIONS: frozenset[str] = frozenset({"APPROVED", "CHANGES_REQUESTED"})
+VALID_COMMENT_AUTHOR_ROLES: frozenset[str] = frozenset({"CLIENT", "OWNER"})
+VALID_CLIENT_CLARIFICATION_STATUSES: frozenset[str] = frozenset(
+    {"OPEN", "ANSWERED", "RESOLVED"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -450,3 +456,66 @@ class SharedReviewRecord:
     reviewer_name: str
     feedback: str | None
     created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectCommentRecord:
+    """Persisted comment row from public.project_comments (owner workspace view)."""
+
+    id: UUID
+    project_id: UUID
+    share_link_id: UUID
+    share_link_label: str | None
+    parent_comment_id: UUID | None
+    author_role: CommentAuthorRole
+    author_name: str
+    body: str
+    owner_read_at: datetime | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SharedCommentRecord:
+    """Sanitized share-link comment output from SECURITY DEFINER RPCs."""
+
+    id: UUID
+    parent_comment_id: UUID | None
+    author_role: CommentAuthorRole
+    author_name: str
+    body: str
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ClientClarificationRequestRecord:
+    """Persisted client-initiated clarification request (owner workspace view)."""
+
+    id: UUID
+    project_id: UUID
+    share_link_id: UUID
+    share_link_label: str | None
+    requester_name: str
+    question: str
+    context_note: str | None
+    status: ClientClarificationStatus
+    owner_response: str | None
+    responded_at: datetime | None
+    resolved_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SharedClarificationRequestRecord:
+    """Sanitized share-link clarification request output from SECURITY DEFINER RPCs."""
+
+    id: UUID
+    requester_name: str
+    question: str
+    context_note: str | None
+    status: ClientClarificationStatus
+    owner_response: str | None
+    responded_at: datetime | None
+    resolved_at: datetime | None
+    created_at: datetime
+    updated_at: datetime

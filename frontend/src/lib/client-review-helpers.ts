@@ -1,6 +1,7 @@
 import { BriefReadyApiError } from '../services/apiClient.ts'
 import type {
   ApprovalStatus,
+  ClientClarificationStatus,
   ReviewDecision,
   ShareLinkStatus,
 } from '../types/briefready.ts'
@@ -194,6 +195,113 @@ export function validateReviewerSubmission(
   }
 }
 
+export function formatClientClarificationStatusMeta(
+  status: ClientClarificationStatus,
+): {
+  label: string
+  badgeClass: string
+} {
+  switch (status) {
+    case 'RESOLVED':
+      return {
+        label: 'Resolved',
+        badgeClass: 'border-olive/40 bg-olive-bg text-olive-fg',
+      }
+    case 'ANSWERED':
+      return {
+        label: 'Answered',
+        badgeClass: 'border-champagne/60 bg-champagne/15 text-ink',
+      }
+    case 'OPEN':
+    default:
+      return {
+        label: 'Open',
+        badgeClass: 'border-terracotta/40 bg-terracotta-bg text-terracotta-fg',
+      }
+  }
+}
+
+export type CommentValidationResult =
+  | { valid: true; normalized: { author_name: string; body: string } }
+  | { valid: false; error: string }
+
+export function validateCommentSubmission(input: {
+  authorName: string
+  body: string
+  requireAuthorName?: boolean
+}): CommentValidationResult {
+  const trimmedAuthor = input.authorName.trim()
+  if (input.requireAuthorName !== false && !trimmedAuthor) {
+    return { valid: false, error: 'Please enter your name before posting a comment.' }
+  }
+  if (trimmedAuthor.length > 120) {
+    return { valid: false, error: 'Name must be 120 characters or fewer.' }
+  }
+
+  const trimmedBody = input.body.trim()
+  if (!trimmedBody) {
+    return { valid: false, error: 'Please enter a comment message before posting.' }
+  }
+  if (trimmedBody.length > 4000) {
+    return { valid: false, error: 'Comment message must be 4,000 characters or fewer.' }
+  }
+
+  return {
+    valid: true,
+    normalized: {
+      author_name: trimmedAuthor || 'Project Owner',
+      body: trimmedBody,
+    },
+  }
+}
+
+export type ClarificationRequestValidationResult =
+  | {
+      valid: true
+      normalized: {
+        requester_name: string
+        question: string
+        context_note: string | null
+      }
+    }
+  | { valid: false; error: string }
+
+export function validateClarificationRequestSubmission(input: {
+  requesterName: string
+  question: string
+  contextNote: string
+}): ClarificationRequestValidationResult {
+  const trimmedName = input.requesterName.trim()
+  if (!trimmedName) {
+    return { valid: false, error: 'Please enter your name before requesting clarification.' }
+  }
+  if (trimmedName.length > 120) {
+    return { valid: false, error: 'Name must be 120 characters or fewer.' }
+  }
+
+  const trimmedQuestion = input.question.trim()
+  if (!trimmedQuestion) {
+    return { valid: false, error: 'Please enter your clarification question.' }
+  }
+  if (trimmedQuestion.length > 2000) {
+    return { valid: false, error: 'Clarification question must be 2,000 characters or fewer.' }
+  }
+
+  const trimmedContext = input.contextNote.trim()
+  if (trimmedContext.length > 2000) {
+    return { valid: false, error: 'Context note must be 2,000 characters or fewer.' }
+  }
+
+  return {
+    valid: true,
+    normalized: {
+      requester_name: trimmedName,
+      question: trimmedQuestion,
+      context_note: trimmedContext || null,
+    },
+  }
+}
+
 export function validateShareClarificationAnswer(answerText: string): string | null {
   const trimmed = answerText.trim()
   if (!trimmed) {
@@ -224,7 +332,7 @@ export function formatClientReviewError(
     }
     if (err.status === 403) {
       return scope === 'public'
-        ? 'Clarification answers are disabled for this invitation link.'
+        ? err.message || 'Clarification replies and requests are disabled for this invitation link.'
         : err.message || 'You do not have permission to perform this action.'
     }
     if (err.status === 404) {

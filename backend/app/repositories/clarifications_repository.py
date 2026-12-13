@@ -100,6 +100,113 @@ class ClarificationsRepository:
 
         records: list[ClarificationRecord] = []
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            if hasattr(conn, "get_server_pid") and len(questions) > 1:
+                question_codes = [item.id for item in questions]
+                question_texts = [item.question for item in questions]
+                priorities = [item.priority.value for item in questions]
+                reasons = [item.reason for item in questions]
+                answered_flags = [
+                    bool(item.answered and isinstance(item.answer, str) and item.answer.strip())
+                    for item in questions
+                ]
+                answers = [
+                    (
+                        item.answer.strip()
+                        if item.answered and isinstance(item.answer, str) and item.answer.strip()
+                        else None
+                    )
+                    for item in questions
+                ]
+                orders = list(range(len(questions)))
+
+                rows = await conn.fetch(
+                    f"""
+                    INSERT INTO public.clarification_questions (
+                        project_id,
+                        analysis_run_id,
+                        question_code,
+                        question,
+                        priority,
+                        reason,
+                        answered,
+                        answer,
+                        display_order
+                    )
+                    SELECT
+                        $1,
+                        $2,
+                        t.question_code,
+                        t.question,
+                        t.priority,
+                        t.reason,
+                        t.answered,
+                        t.answer,
+                        t.display_order
+                    FROM UNNEST(
+                        $3::varchar[],
+                        $4::varchar[],
+                        $5::varchar[],
+                        $6::varchar[],
+                        $7::boolean[],
+                        $8::varchar[],
+                        $9::int[]
+                    ) AS t(
+                        question_code,
+                        question,
+                        priority,
+                        reason,
+                        answered,
+                        answer,
+                        display_order
+                    )
+                    ORDER BY t.display_order ASC
+                    RETURNING {_CLARIFICATION_COLUMNS}
+                    """.strip(),
+                    project_id,
+                    analysis_run_id,
+                    question_codes,
+                    question_texts,
+                    priorities,
+                    reasons,
+                    answered_flags,
+                    answers,
+                    orders,
+                )
+
+                rows_ordered = sorted(rows, key=lambda r: int(r["display_order"]))
+                link_clr_ids: list[UUID] = []
+                link_req_ids: list[UUID] = []
+                unique_codes_by_row: list[list[str]] = []
+                for item, row in zip(questions, rows_ordered):
+                    unique_codes = list(dict.fromkeys(item.related_requirement_ids))
+                    unique_codes_by_row.append(unique_codes)
+                    for req_code in unique_codes:
+                        link_clr_ids.append(row["id"])
+                        link_req_ids.append(requirement_id_by_code[req_code])
+
+                if link_clr_ids:
+                    await conn.execute(
+                        """
+                        INSERT INTO public.clarification_requirement_links (
+                            clarification_id,
+                            requirement_id,
+                            project_id,
+                            analysis_run_id
+                        )
+                        SELECT t.clr_id, t.req_id, $3, $4
+                        FROM UNNEST($1::uuid[], $2::uuid[]) AS t(clr_id, req_id)
+                        """.strip(),
+                        link_clr_ids,
+                        link_req_ids,
+                        project_id,
+                        analysis_run_id,
+                    )
+
+                return [
+                    _row_to_clarification(row, related_requirement_ids=unique_codes)
+                    for row, unique_codes in zip(rows_ordered, unique_codes_by_row)
+                ]
+
             for idx, item in enumerate(questions):
                 clean_answer = (
                     item.answer.strip()

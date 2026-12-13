@@ -3,14 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import time
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 
 from app.core.exceptions import ConflictError, UnauthorizedError
+from app.db.pool import get_pool_epoch
 from app.repositories._base import DbActor, scoped_connection
 from app.repositories.models import UserRecord
+
+_USER_SYNC_CACHE_TTL_SECONDS = 300.0
+_SYNCED_USERS_CACHE: dict[tuple[object, UUID, str, str | None], tuple[float, UserRecord]] = {}
+
+
+def clear_synced_user_cache() -> None:
+    """Clear in-process synced user cache cleanly on pool shutdown/reset."""
+    _SYNCED_USERS_CACHE.clear()
 
 _USER_COLUMNS = "id, email, full_name, created_at, updated_at"
 
@@ -73,6 +83,21 @@ class UsersRepository:
         normalized_email = (email or "").strip()[:320]
         normalized_full_name = (full_name or "").strip()[:200] or None
 
+        cache_allowed = connection is None and (
+            self._pool is None or isinstance(self._pool, asyncpg.Pool)
+        )
+        cache_key = (
+            get_pool_epoch(),
+            id(self._pool) if self._pool is not None else "global",
+            user_id,
+            normalized_email,
+            normalized_full_name,
+        )
+        if cache_allowed and normalized_email:
+            cached = _SYNCED_USERS_CACHE.get(cache_key)
+            if cached is not None and cached[0] > time.monotonic():
+                return cached[1]
+
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
             if not normalized_email:
                 existing = await conn.fetchrow(_SELECT_USER_SQL, user_id)
@@ -99,4 +124,12 @@ class UsersRepository:
                 if row is None:
                     raise UnauthorizedError(message="Unable to load authenticated user profile.")
 
-        return _row_to_user(row)
+        record = _row_to_user(row)
+        if cache_allowed and normalized_email:
+            if len(_SYNCED_USERS_CACHE) >= 2048:
+                _SYNCED_USERS_CACHE.clear()
+            _SYNCED_USERS_CACHE[cache_key] = (
+                time.monotonic() + _USER_SYNC_CACHE_TTL_SECONDS,
+                record,
+            )
+        return record

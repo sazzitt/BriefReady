@@ -7,6 +7,7 @@ import type {
   BriefVersionDetail,
   BriefVersionListResponse,
   ClarificationAnswerRequest,
+  ClientClarificationStatus,
   ClientRequest,
   DeliverableToggleRequest,
   DocumentContentResponse,
@@ -15,6 +16,14 @@ import type {
   HealthResponse,
   JudgeDemoLoginResponse,
   JudgeSampleProjectResponse,
+  OwnerClarificationRequestItem,
+  OwnerClarificationRequestListResponse,
+  OwnerClarificationRequestUpdateRequest,
+  OwnerCommentCreateRequest,
+  OwnerCommentItem,
+  OwnerCommentListResponse,
+  OwnerCommentMarkReadRequest,
+  OwnerCommentMarkReadResponse,
   OwnerReviewListResponse,
   PersistedBrief,
   PersistedClarificationItem,
@@ -63,6 +72,7 @@ export function createBriefReadyApi(client: ApiClient) {
         body: payload,
         includeAuth: false,
         includeClaimToken: false,
+        timeoutMs: 120_000,
         signal,
       })
     },
@@ -76,6 +86,7 @@ export function createBriefReadyApi(client: ApiClient) {
         body: payload,
         includeAuth: false,
         includeClaimToken: false,
+        timeoutMs: 120_000,
         signal,
       })
     },
@@ -119,6 +130,7 @@ export function createBriefReadyApi(client: ApiClient) {
       return client.request<ProjectGenerateResponse>('/api/v1/projects/generate', {
         method: 'POST',
         body: payload,
+        timeoutMs: 120_000,
         signal,
       })
     },
@@ -169,6 +181,7 @@ export function createBriefReadyApi(client: ApiClient) {
       return client.request<ProjectWorkspace>(`/api/v1/projects/${projectId}/generate`, {
         method: 'POST',
         body: payload,
+        timeoutMs: 120_000,
         signal,
       })
     },
@@ -204,6 +217,7 @@ export function createBriefReadyApi(client: ApiClient) {
     regenerateBrief(projectId: string, signal?: AbortSignal): Promise<PersistedBrief> {
       return client.request<PersistedBrief>(`/api/v1/projects/${projectId}/brief/regenerate`, {
         method: 'POST',
+        timeoutMs: 120_000,
         signal,
       })
     },
@@ -323,6 +337,7 @@ export function createBriefReadyApi(client: ApiClient) {
         method: 'POST',
         body: formData,
         onUploadProgress: options?.onUploadProgress,
+        timeoutMs: 120_000,
         signal: options?.signal,
         claimTokenOverride: options?.claimTokenOverride,
       })
@@ -472,6 +487,79 @@ export function createBriefReadyApi(client: ApiClient) {
       )
     },
 
+    listProjectComments(
+      projectId: string,
+      shareLinkId?: string,
+      signal?: AbortSignal,
+    ): Promise<OwnerCommentListResponse> {
+      const suffix = shareLinkId ? `?share_link_id=${encodeURIComponent(shareLinkId)}` : ''
+      return client.request<OwnerCommentListResponse>(
+        `/api/v1/projects/${projectId}/comments${suffix}`,
+        {
+          method: 'GET',
+          signal,
+        },
+      )
+    },
+
+    createProjectComment(
+      projectId: string,
+      payload: OwnerCommentCreateRequest,
+      signal?: AbortSignal,
+    ): Promise<OwnerCommentItem> {
+      return client.request<OwnerCommentItem>(`/api/v1/projects/${projectId}/comments`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      })
+    },
+
+    markProjectCommentsRead(
+      projectId: string,
+      payload: OwnerCommentMarkReadRequest = {},
+      signal?: AbortSignal,
+    ): Promise<OwnerCommentMarkReadResponse> {
+      return client.request<OwnerCommentMarkReadResponse>(
+        `/api/v1/projects/${projectId}/comments/mark-read`,
+        {
+          method: 'POST',
+          body: payload,
+          signal,
+        },
+      )
+    },
+
+    listProjectClarificationRequests(
+      projectId: string,
+      status?: ClientClarificationStatus,
+      signal?: AbortSignal,
+    ): Promise<OwnerClarificationRequestListResponse> {
+      const suffix = status ? `?status=${encodeURIComponent(status)}` : ''
+      return client.request<OwnerClarificationRequestListResponse>(
+        `/api/v1/projects/${projectId}/clarification-requests${suffix}`,
+        {
+          method: 'GET',
+          signal,
+        },
+      )
+    },
+
+    updateProjectClarificationRequest(
+      projectId: string,
+      requestId: string,
+      payload: OwnerClarificationRequestUpdateRequest,
+      signal?: AbortSignal,
+    ): Promise<OwnerClarificationRequestItem> {
+      return client.request<OwnerClarificationRequestItem>(
+        `/api/v1/projects/${projectId}/clarification-requests/${requestId}`,
+        {
+          method: 'PATCH',
+          body: payload,
+          signal,
+        },
+      )
+    },
+
     loginAsJudgeDemo(signal?: AbortSignal): Promise<JudgeDemoLoginResponse> {
       return client.request<JudgeDemoLoginResponse>('/api/v1/auth/judge-demo', {
         method: 'POST',
@@ -485,6 +573,7 @@ export function createBriefReadyApi(client: ApiClient) {
       return client.request<JudgeSampleProjectResponse>('/api/v1/projects/judge-sample', {
         method: 'POST',
         includeClaimToken: false,
+        timeoutMs: 120_000,
         signal,
       })
     },

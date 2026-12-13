@@ -3,6 +3,12 @@ import type {
   SharedClarificationAnswerRequest,
   SharedClarificationItem,
   SharedClarificationListResponse,
+  SharedClarificationRequestCreateRequest,
+  SharedClarificationRequestItem,
+  SharedClarificationRequestListResponse,
+  SharedCommentCreateRequest,
+  SharedCommentItem,
+  SharedCommentListResponse,
   SharedReviewApprovalRequest,
   SharedReviewChangesRequest,
   SharedReviewSubmissionResponse,
@@ -127,6 +133,74 @@ export function createPublicClientReviewApi(config: PublicClientReviewApiConfig)
     ): Promise<SharedReviewSubmissionResponse> {
       return await publicClient.request<SharedReviewSubmissionResponse>(
         '/api/v1/shared-review/request-changes',
+        {
+          method: 'POST',
+          body: payload,
+          headers: shareHeaders(shareToken),
+          includeAuth: false,
+          includeClaimToken: false,
+          signal,
+        },
+      )
+    },
+
+    async listSharedComments(
+      shareToken: string,
+      signal?: AbortSignal,
+    ): Promise<SharedCommentListResponse> {
+      return await publicClient.request<SharedCommentListResponse>(
+        '/api/v1/shared-review/comments',
+        {
+          method: 'GET',
+          headers: shareHeaders(shareToken),
+          includeAuth: false,
+          includeClaimToken: false,
+          signal,
+        },
+      )
+    },
+
+    async createSharedComment(
+      shareToken: string,
+      payload: SharedCommentCreateRequest,
+      signal?: AbortSignal,
+    ): Promise<SharedCommentItem> {
+      return await publicClient.request<SharedCommentItem>(
+        '/api/v1/shared-review/comments',
+        {
+          method: 'POST',
+          body: payload,
+          headers: shareHeaders(shareToken),
+          includeAuth: false,
+          includeClaimToken: false,
+          signal,
+        },
+      )
+    },
+
+    async listSharedClarificationRequests(
+      shareToken: string,
+      signal?: AbortSignal,
+    ): Promise<SharedClarificationRequestListResponse> {
+      return await publicClient.request<SharedClarificationRequestListResponse>(
+        '/api/v1/shared-review/clarification-requests',
+        {
+          method: 'GET',
+          headers: shareHeaders(shareToken),
+          includeAuth: false,
+          includeClaimToken: false,
+          signal,
+        },
+      )
+    },
+
+    async createSharedClarificationRequest(
+      shareToken: string,
+      payload: SharedClarificationRequestCreateRequest,
+      signal?: AbortSignal,
+    ): Promise<SharedClarificationRequestItem> {
+      return await publicClient.request<SharedClarificationRequestItem>(
+        '/api/v1/shared-review/clarification-requests',
         {
           method: 'POST',
           body: payload,

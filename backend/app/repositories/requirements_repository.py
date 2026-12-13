@@ -8,6 +8,7 @@ from uuid import UUID
 
 import asyncpg
 
+from app.db.pool import get_pool_epoch
 from app.repositories._base import DbActor, scoped_connection
 from app.repositories.models import RequirementRecord
 from app.schemas.requirement import Requirement, RequirementStatus
@@ -23,9 +24,22 @@ _DOC_REQ_COLUMNS = (
 )
 
 
+_DOC_ATTR_CACHE: dict[object, bool] = {}
+
+
+def clear_doc_attribution_cache() -> None:
+    """Reset schema feature cache across ephemeral pool restarts."""
+    _DOC_ATTR_CACHE.clear()
+
+
 async def _supports_document_attribution(conn: asyncpg.Connection) -> bool:
     """Detect whether Task 4 attribution columns exist on real PostgreSQL connections."""
     if not hasattr(conn, "get_server_pid"):
+        return True
+    cache_key = getattr(conn, "_pool", None)
+    key = (get_pool_epoch(), id(cache_key) if cache_key is not None else "default")
+    cached = _DOC_ATTR_CACHE.get(key)
+    if cached is True:
         return True
     has_col = await conn.fetchval(
         "SELECT EXISTS ("
@@ -35,7 +49,10 @@ async def _supports_document_attribution(conn: asyncpg.Connection) -> bool:
         "AND NOT attisdropped"
         ")"
     )
-    return bool(has_col)
+    supported = bool(has_col)
+    if supported:
+        _DOC_ATTR_CACHE[key] = True
+    return supported
 
 
 def _row_to_requirement(row: Mapping[str, Any]) -> RequirementRecord:
@@ -81,6 +98,163 @@ class RequirementsRepository:
         records: list[RequirementRecord] = []
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
             has_doc_cols = await _supports_document_attribution(conn)
+            if hasattr(conn, "get_server_pid") and len(requirements) > 1:
+                req_codes = [item.id for item in requirements]
+                titles = [item.title for item in requirements]
+                descriptions = [item.description for item in requirements]
+                statuses = [item.status.value for item in requirements]
+                source_texts = [
+                    None if item.status == RequirementStatus.MISSING else item.source_text
+                    for item in requirements
+                ]
+                clarification_flags = [
+                    item.status != RequirementStatus.CONFIRMED for item in requirements
+                ]
+                orders = list(range(len(requirements)))
+
+                if has_doc_cols:
+                    doc_ids = [
+                        None if item.status == RequirementStatus.MISSING else item.source_document_id
+                        for item in requirements
+                    ]
+                    pages = [
+                        None if item.status == RequirementStatus.MISSING else item.source_page
+                        for item in requirements
+                    ]
+                    labels = [item.source_label for item in requirements]
+                    inferred_flags = [
+                        True if item.status == RequirementStatus.MISSING else item.is_inferred
+                        for item in requirements
+                    ]
+                    rows = await conn.fetch(
+                        f"""
+                        INSERT INTO public.requirements (
+                            project_id,
+                            analysis_run_id,
+                            req_code,
+                            title,
+                            description,
+                            status,
+                            source_text,
+                            clarification_needed,
+                            display_order,
+                            source_document_id,
+                            source_page,
+                            source_label,
+                            is_inferred
+                        )
+                        SELECT
+                            $1,
+                            $2,
+                            t.req_code,
+                            t.title,
+                            t.description,
+                            t.status,
+                            t.source_text,
+                            t.clarification_needed,
+                            t.display_order,
+                            t.source_document_id,
+                            t.source_page,
+                            t.source_label,
+                            t.is_inferred
+                        FROM UNNEST(
+                            $3::varchar[],
+                            $4::varchar[],
+                            $5::varchar[],
+                            $6::varchar[],
+                            $7::text[],
+                            $8::boolean[],
+                            $9::int[],
+                            $10::uuid[],
+                            $11::int[],
+                            $12::varchar[],
+                            $13::boolean[]
+                        ) AS t(
+                            req_code,
+                            title,
+                            description,
+                            status,
+                            source_text,
+                            clarification_needed,
+                            display_order,
+                            source_document_id,
+                            source_page,
+                            source_label,
+                            is_inferred
+                        )
+                        ORDER BY t.display_order ASC
+                        RETURNING {_DOC_REQ_COLUMNS}
+                        """.strip(),
+                        project_id,
+                        analysis_run_id,
+                        req_codes,
+                        titles,
+                        descriptions,
+                        statuses,
+                        source_texts,
+                        clarification_flags,
+                        orders,
+                        doc_ids,
+                        pages,
+                        labels,
+                        inferred_flags,
+                    )
+                else:
+                    rows = await conn.fetch(
+                        f"""
+                        INSERT INTO public.requirements (
+                            project_id,
+                            analysis_run_id,
+                            req_code,
+                            title,
+                            description,
+                            status,
+                            source_text,
+                            clarification_needed,
+                            display_order
+                        )
+                        SELECT
+                            $1,
+                            $2,
+                            t.req_code,
+                            t.title,
+                            t.description,
+                            t.status,
+                            t.source_text,
+                            t.clarification_needed,
+                            t.display_order
+                        FROM UNNEST(
+                            $3::varchar[],
+                            $4::varchar[],
+                            $5::varchar[],
+                            $6::varchar[],
+                            $7::text[],
+                            $8::boolean[],
+                            $9::int[]
+                        ) AS t(
+                            req_code,
+                            title,
+                            description,
+                            status,
+                            source_text,
+                            clarification_needed,
+                            display_order
+                        )
+                        ORDER BY t.display_order ASC
+                        RETURNING {_BASE_REQ_COLUMNS}
+                        """.strip(),
+                        project_id,
+                        analysis_run_id,
+                        req_codes,
+                        titles,
+                        descriptions,
+                        statuses,
+                        source_texts,
+                        clarification_flags,
+                        orders,
+                    )
+                return [_row_to_requirement(row) for row in rows]
+
             for idx, item in enumerate(requirements):
                 is_missing = item.status == RequirementStatus.MISSING
                 source_text = None if is_missing else item.source_text

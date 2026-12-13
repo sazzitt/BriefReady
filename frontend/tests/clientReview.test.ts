@@ -5,10 +5,13 @@ import {
   consumeAndScrubShareTokenFromBrowserUrl,
   extractShareTokenFromHash,
   formatApprovalStatusMeta,
+  formatClientClarificationStatusMeta,
   formatClientReviewError,
   formatShareLinkStatusMeta,
   isPublicReviewPathname,
   resetInMemoryShareTokenForTests,
+  validateClarificationRequestSubmission,
+  validateCommentSubmission,
   validateReviewerSubmission,
   validateShareClarificationAnswer,
 } from '../src/lib/client-review-helpers.ts'
@@ -134,6 +137,124 @@ describe('Owner share-link & review API methods', () => {
     assert.equal(
       calls[4].url,
       'https://api.example.test/api/v1/projects/proj-1/reviews?limit=10&offset=5',
+    )
+  })
+
+  it('calls owner comment thread and clarification request endpoints with auth/claim headers', async () => {
+    const calls: Array<{ url: string; method: string; headers: Headers; body: string | null }> = []
+    const fetchImpl: typeof fetch = async (input, init) => {
+      calls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        headers: new Headers(init?.headers),
+        body: typeof init?.body === 'string' ? init.body : null,
+      })
+      const url = String(input)
+      if (url.includes('/comments/mark-read')) {
+        return jsonResponse(200, { marked_count: 2, unread_client_count: 0 })
+      }
+      if (url.includes('/comments') && init?.method === 'POST') {
+        return jsonResponse(201, {
+          id: 'cmt-2',
+          project_id: 'proj-1',
+          share_link_id: 'link-1',
+          share_link_label: 'Client Lead',
+          parent_comment_id: 'cmt-1',
+          author_role: 'OWNER',
+          author_name: 'Alice',
+          body: 'Updated milestone dates in v2.',
+          owner_read_at: '2026-12-13T12:00:00Z',
+          created_at: '2026-12-13T12:00:00Z',
+        })
+      }
+      if (url.includes('/comments')) {
+        return jsonResponse(200, {
+          items: [
+            {
+              id: 'cmt-1',
+              project_id: 'proj-1',
+              share_link_id: 'link-1',
+              share_link_label: 'Client Lead',
+              parent_comment_id: null,
+              author_role: 'CLIENT',
+              author_name: 'Claire',
+              body: 'Can we move SSO to Phase 1?',
+              owner_read_at: null,
+              created_at: '2026-12-13T11:55:00Z',
+            },
+          ],
+          total: 1,
+          unread_client_count: 1,
+        })
+      }
+      if (url.includes('/clarification-requests/') && init?.method === 'PATCH') {
+        return jsonResponse(200, {
+          id: 'creq-1',
+          project_id: 'proj-1',
+          share_link_id: 'link-1',
+          share_link_label: 'Client Lead',
+          requester_name: 'Claire',
+          question: 'Does mobile include offline caching?',
+          context_note: 'Scope & Objectives',
+          status: 'ANSWERED',
+          owner_response: 'Yes, read-only offline caching is in v1.',
+          responded_at: '2026-12-13T12:05:00Z',
+          resolved_at: null,
+          created_at: '2026-12-13T11:50:00Z',
+          updated_at: '2026-12-13T12:05:00Z',
+        })
+      }
+      return jsonResponse(200, {
+        items: [],
+        total: 0,
+        open_count: 0,
+        answered_count: 0,
+        resolved_count: 0,
+      })
+    }
+
+    const ownerClient = createApiClient({
+      baseUrl: 'https://api.example.test',
+      fetchImpl,
+      getAccessToken: async () => 'owner-jwt',
+      getClaimToken: () => 'anon-claim-token',
+    })
+    const api = createBriefReadyApi(ownerClient)
+
+    const comments = await api.listProjectComments('proj-1', 'link-1')
+    assert.equal(comments.unread_client_count, 1)
+
+    const reply = await api.createProjectComment('proj-1', {
+      share_link_id: 'link-1',
+      parent_comment_id: 'cmt-1',
+      body: 'Updated milestone dates in v2.',
+    })
+    assert.equal(reply.author_role, 'OWNER')
+
+    const readResp = await api.markProjectCommentsRead('proj-1', { share_link_id: 'link-1' })
+    assert.equal(readResp.marked_count, 2)
+
+    const reqList = await api.listProjectClarificationRequests('proj-1', 'OPEN')
+    assert.equal(reqList.total, 0)
+
+    const updatedReq = await api.updateProjectClarificationRequest('proj-1', 'creq-1', {
+      status: 'ANSWERED',
+      owner_response: 'Yes, read-only offline caching is in v1.',
+    })
+    assert.equal(updatedReq.status, 'ANSWERED')
+
+    assert.equal(calls.length, 5)
+    for (const call of calls) {
+      assert.equal(call.headers.get('Authorization'), 'Bearer owner-jwt')
+      assert.equal(call.headers.get('X-Claim-Token'), 'anon-claim-token')
+    }
+    assert.equal(
+      calls[0].url,
+      'https://api.example.test/api/v1/projects/proj-1/comments?share_link_id=link-1',
+    )
+    assert.equal(
+      calls[3].url,
+      'https://api.example.test/api/v1/projects/proj-1/clarification-requests?status=OPEN',
     )
   })
 })
@@ -287,6 +408,84 @@ describe('Public client review API isolation', () => {
       (err: unknown) => err instanceof Error && err.name === 'AbortError',
     )
   })
+
+  it('calls public comment and clarification request endpoints with strict X-Share-Token isolation', async () => {
+    const calls: Array<{ url: string; method: string; headers: Headers }> = []
+    const secretShareToken = 'share-secret-token-collab-12345'
+
+    const fetchImpl: typeof fetch = async (input, init) => {
+      calls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        headers: new Headers(init?.headers),
+      })
+      const url = String(input)
+      if (url.endsWith('/api/v1/shared-review/comments') && init?.method === 'POST') {
+        return jsonResponse(201, {
+          id: 'cmt-1',
+          parent_comment_id: null,
+          author_role: 'CLIENT',
+          author_name: 'Claire',
+          body: 'Please confirm launch window.',
+          created_at: '2026-12-13T12:00:00Z',
+        })
+      }
+      if (url.endsWith('/api/v1/shared-review/comments')) {
+        return jsonResponse(200, { items: [], total: 0 })
+      }
+      if (
+        url.endsWith('/api/v1/shared-review/clarification-requests') &&
+        init?.method === 'POST'
+      ) {
+        return jsonResponse(201, {
+          id: 'creq-1',
+          requester_name: 'Claire',
+          question: 'Which SSO provider is supported?',
+          context_note: 'Scope In',
+          status: 'OPEN',
+          owner_response: null,
+          responded_at: null,
+          resolved_at: null,
+          created_at: '2026-12-13T12:00:00Z',
+          updated_at: '2026-12-13T12:00:00Z',
+        })
+      }
+      return jsonResponse(200, { allow_clarifications: true, items: [] })
+    }
+
+    const publicApi = createPublicClientReviewApi({
+      baseUrl: 'https://api.example.test',
+      fetchImpl,
+    })
+
+    const commentList = await publicApi.listSharedComments(secretShareToken)
+    assert.equal(commentList.total, 0)
+
+    const createdComment = await publicApi.createSharedComment(secretShareToken, {
+      author_name: 'Claire',
+      body: 'Please confirm launch window.',
+      parent_comment_id: null,
+    })
+    assert.equal(createdComment.author_role, 'CLIENT')
+
+    const reqList = await publicApi.listSharedClarificationRequests(secretShareToken)
+    assert.equal(reqList.allow_clarifications, true)
+
+    const createdReq = await publicApi.createSharedClarificationRequest(secretShareToken, {
+      requester_name: 'Claire',
+      question: 'Which SSO provider is supported?',
+      context_note: 'Scope In',
+    })
+    assert.equal(createdReq.status, 'OPEN')
+
+    assert.equal(calls.length, 4)
+    for (const call of calls) {
+      assert.equal(call.headers.get('X-Share-Token'), secretShareToken)
+      assert.equal(call.headers.get('Authorization'), null)
+      assert.equal(call.headers.get('X-Claim-Token'), null)
+      assert.equal(call.url.includes(secretShareToken), false)
+    }
+  })
 })
 
 describe('URL fragment extraction, scrubbing, and zero-storage contract', () => {
@@ -397,6 +596,44 @@ describe('Reviewer validation & API error formatting', () => {
 
     assert.equal(formatApprovalStatusMeta('APPROVED').label, 'Approved')
     assert.equal(formatShareLinkStatusMeta('REVOKED').label, 'Revoked')
+    assert.equal(formatClientClarificationStatusMeta('OPEN').label, 'Open')
+    assert.equal(formatClientClarificationStatusMeta('ANSWERED').label, 'Answered')
+    assert.equal(formatClientClarificationStatusMeta('RESOLVED').label, 'Resolved')
+
+    const invalidComment = validateCommentSubmission({
+      authorName: 'Claire',
+      body: '   ',
+      requireAuthorName: true,
+    })
+    assert.equal(invalidComment.valid, false)
+
+    const oversizedComment = validateCommentSubmission({
+      authorName: 'Claire',
+      body: 'a'.repeat(4001),
+      requireAuthorName: true,
+    })
+    assert.equal(oversizedComment.valid, false)
+
+    const validComment = validateCommentSubmission({
+      authorName: '  Claire Morgan ',
+      body: ' Looks good! ',
+      requireAuthorName: true,
+    })
+    assert.equal(validComment.valid, true)
+
+    const invalidReq = validateClarificationRequestSubmission({
+      requesterName: 'Claire',
+      question: '   ',
+      contextNote: '',
+    })
+    assert.equal(invalidReq.valid, false)
+
+    const validReq = validateClarificationRequestSubmission({
+      requesterName: ' Claire ',
+      question: ' Need API SLA limits? ',
+      contextNote: ' Performance ',
+    })
+    assert.equal(validReq.valid, true)
   })
 
   it('formats 401, 403, 404, 422, 429, and network errors cleanly without raw tokens', () => {

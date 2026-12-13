@@ -105,6 +105,97 @@ class DeliverablesRepository:
                 project_id,
             )
 
+            if hasattr(conn, "get_server_pid") and len(deliverables) > 1:
+                del_codes = [item.id for item in deliverables]
+                titles = [item.title for item in deliverables]
+                descriptions = [item.description for item in deliverables]
+                categories = [item.category for item in deliverables]
+                completed_flags = [bool(item.completed) for item in deliverables]
+                orders = list(range(len(deliverables)))
+
+                rows = await conn.fetch(
+                    f"""
+                    INSERT INTO public.deliverables (
+                        project_id,
+                        project_brief_id,
+                        deliverable_code,
+                        title,
+                        description,
+                        category,
+                        completed,
+                        is_active,
+                        display_order
+                    )
+                    SELECT
+                        $1,
+                        $2,
+                        t.deliverable_code,
+                        t.title,
+                        t.description,
+                        t.category,
+                        t.completed,
+                        TRUE,
+                        t.display_order
+                    FROM UNNEST(
+                        $3::varchar[],
+                        $4::varchar[],
+                        $5::varchar[],
+                        $6::varchar[],
+                        $7::boolean[],
+                        $8::int[]
+                    ) AS t(
+                        deliverable_code,
+                        title,
+                        description,
+                        category,
+                        completed,
+                        display_order
+                    )
+                    ORDER BY t.display_order ASC
+                    RETURNING {_DELIVERABLE_COLUMNS}
+                    """.strip(),
+                    project_id,
+                    project_brief_id,
+                    del_codes,
+                    titles,
+                    descriptions,
+                    categories,
+                    completed_flags,
+                    orders,
+                )
+
+                rows_ordered = sorted(rows, key=lambda r: int(r["display_order"]))
+                link_del_ids: list[UUID] = []
+                link_req_ids: list[UUID] = []
+                unique_codes_by_row: list[list[str]] = []
+                for item, row in zip(deliverables, rows_ordered):
+                    unique_codes = list(dict.fromkeys(item.related_requirement_ids))
+                    unique_codes_by_row.append(unique_codes)
+                    for req_code in unique_codes:
+                        link_del_ids.append(row["id"])
+                        link_req_ids.append(id_map[req_code])
+
+                if link_del_ids:
+                    await conn.execute(
+                        """
+                        INSERT INTO public.deliverable_requirement_links (
+                            deliverable_id,
+                            requirement_id,
+                            project_id
+                        )
+                        SELECT t.del_id, t.req_id, $3
+                        FROM UNNEST($1::uuid[], $2::uuid[]) AS t(del_id, req_id)
+                        """.strip(),
+                        link_del_ids,
+                        link_req_ids,
+                        project_id,
+                    )
+
+                return [
+                    _row_to_deliverable(row, related_requirement_ids=unique_codes)
+                    for row, unique_codes in zip(rows_ordered, unique_codes_by_row)
+                ]
+
             for idx, item in enumerate(deliverables):
                 row = await conn.fetchrow(
                     f"""

@@ -1,24 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  HelpCircle,
   Info,
   Loader2,
   Lock,
   MessageSquareText,
+  Plus,
   RefreshCw,
+  Reply,
   Send,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  X,
 } from 'lucide-react'
 import { formatBriefSourceLabel } from '@/lib/brief-version-helpers'
 import {
   consumeAndScrubShareTokenFromBrowserUrl,
   formatApprovalStatusMeta,
+  formatClientClarificationStatusMeta,
   formatClientReviewError,
   formatReviewDateTime,
+  validateClarificationRequestSubmission,
+  validateCommentSubmission,
   validateReviewerSubmission,
   validateShareClarificationAnswer,
 } from '@/lib/client-review-helpers'
@@ -27,6 +34,7 @@ import { BriefReadyApiError, publicClientReviewApi } from '@/services'
 import type {
   ReviewDecision,
   SharedClarificationItem,
+  SharedCommentItem,
   SharedReviewWorkspace,
 } from '@/types'
 
@@ -82,6 +90,24 @@ export function PublicClientReviewPage() {
   const [pendingDecision, setPendingDecision] =
     useState<PendingDecisionConfirmation | null>(null)
   const [isSubmittingDecision, setIsSubmittingDecision] = useState(false)
+
+  // Two-way comment thread state
+  const [commentAuthorName, setCommentAuthorName] = useState('')
+  const [commentBody, setCommentBody] = useState('')
+  const [replyParentComment, setReplyParentComment] = useState<SharedCommentItem | null>(null)
+  const [isLoadingComments, setIsLoadingComments] = useState(false)
+  const [isPostingComment, setIsPostingComment] = useState(false)
+  const [commentError, setCommentError] = useState<string | null>(null)
+  const [commentSuccess, setCommentSuccess] = useState<string | null>(null)
+
+  // Client-initiated clarification request state
+  const [isAskFormOpen, setIsAskFormOpen] = useState(false)
+  const [clarificationRequesterName, setClarificationRequesterName] = useState('')
+  const [clarificationQuestionText, setClarificationQuestionText] = useState('')
+  const [clarificationContextNote, setClarificationContextNote] = useState('')
+  const [isSubmittingClarificationReq, setIsSubmittingClarificationReq] = useState(false)
+  const [clarificationReqError, setClarificationReqError] = useState<string | null>(null)
+  const [clarificationReqSuccess, setClarificationReqSuccess] = useState<string | null>(null)
 
   const syncDrafts = useCallback((items: SharedClarificationItem[]) => {
     setClarificationDrafts((prev) => {
@@ -289,6 +315,152 @@ export function PublicClientReviewPage() {
 
   const brief = workspace?.brief ?? null
   const approvalMeta = formatApprovalStatusMeta(workspace?.approval_status)
+  const comments = useMemo(() => workspace?.comments ?? [], [workspace?.comments])
+  const clarificationRequests = useMemo(
+    () => workspace?.clarification_requests ?? [],
+    [workspace?.clarification_requests],
+  )
+  const commentsById = useMemo(
+    () => new Map(comments.map((item) => [item.id, item])),
+    [comments],
+  )
+
+  function handleSyncParticipantName(nextName: string) {
+    setReviewerName(nextName)
+    if (!commentAuthorName.trim()) {
+      setCommentAuthorName(nextName)
+    }
+    if (!clarificationRequesterName.trim()) {
+      setClarificationRequesterName(nextName)
+    }
+  }
+
+  async function handleRefreshComments() {
+    const token = shareTokenRef.current
+    if (!token || isLoadingComments) {
+      return
+    }
+    setIsLoadingComments(true)
+    setCommentError(null)
+    try {
+      const resp = await publicClientReviewApi.listSharedComments(token)
+      setWorkspace((prev) =>
+        prev
+          ? {
+              ...prev,
+              comments: resp.items,
+            }
+          : prev,
+      )
+    } catch (err) {
+      setCommentError(
+        formatClientReviewError(err, 'public', 'Unable to refresh conversation comments.'),
+      )
+    } finally {
+      setIsLoadingComments(false)
+    }
+  }
+
+  async function handleSubmitComment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const token = shareTokenRef.current
+    if (!token || isPostingComment) {
+      return
+    }
+    setCommentError(null)
+    setCommentSuccess(null)
+    const effectiveAuthor = commentAuthorName || reviewerName
+    const validation = validateCommentSubmission({
+      authorName: effectiveAuthor,
+      body: commentBody,
+      requireAuthorName: true,
+    })
+    if (!validation.valid) {
+      setCommentError(validation.error)
+      return
+    }
+
+    setIsPostingComment(true)
+    try {
+      const created = await publicClientReviewApi.createSharedComment(token, {
+        author_name: validation.normalized.author_name,
+        body: validation.normalized.body,
+        parent_comment_id: replyParentComment?.id ?? null,
+      })
+      setWorkspace((prev) =>
+        prev
+          ? {
+              ...prev,
+              comments: [...(prev.comments ?? []), created],
+            }
+          : prev,
+      )
+      setCommentAuthorName(validation.normalized.author_name)
+      if (!reviewerName.trim()) {
+        setReviewerName(validation.normalized.author_name)
+      }
+      setCommentBody('')
+      setReplyParentComment(null)
+      setCommentSuccess('Your comment has been posted to the project lead.')
+    } catch (err) {
+      setCommentError(formatClientReviewError(err, 'public', 'Unable to post your comment.'))
+    } finally {
+      setIsPostingComment(false)
+    }
+  }
+
+  async function handleSubmitClarificationRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const token = shareTokenRef.current
+    if (!token || isSubmittingClarificationReq) {
+      return
+    }
+    setClarificationReqError(null)
+    setClarificationReqSuccess(null)
+    const effectiveRequester = clarificationRequesterName || reviewerName
+    const validation = validateClarificationRequestSubmission({
+      requesterName: effectiveRequester,
+      question: clarificationQuestionText,
+      contextNote: clarificationContextNote,
+    })
+    if (!validation.valid) {
+      setClarificationReqError(validation.error)
+      return
+    }
+
+    setIsSubmittingClarificationReq(true)
+    try {
+      const created = await publicClientReviewApi.createSharedClarificationRequest(token, {
+        requester_name: validation.normalized.requester_name,
+        question: validation.normalized.question,
+        context_note: validation.normalized.context_note,
+      })
+      setWorkspace((prev) =>
+        prev
+          ? {
+              ...prev,
+              clarification_requests: [created, ...(prev.clarification_requests ?? [])],
+            }
+          : prev,
+      )
+      setClarificationRequesterName(validation.normalized.requester_name)
+      if (!reviewerName.trim()) {
+        setReviewerName(validation.normalized.requester_name)
+      }
+      setClarificationQuestionText('')
+      setClarificationContextNote('')
+      setIsAskFormOpen(false)
+      setClarificationReqSuccess(
+        'Clarification request submitted. You can track its status and the owner response below.',
+      )
+    } catch (err) {
+      setClarificationReqError(
+        formatClientReviewError(err, 'public', 'Unable to submit your clarification request.'),
+      )
+    } finally {
+      setIsSubmittingClarificationReq(false)
+    }
+  }
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
@@ -540,24 +712,215 @@ export function PublicClientReviewPage() {
               </section>
             )}
 
-            {/* Outstanding Clarification Questions (only editable when allow_clarifications === true) */}
+            {/* Outstanding Clarification Questions & Client-Initiated Requests */}
             {workspace.allow_clarifications ? (
               <section
                 aria-labelledby="shared-clarifications-heading"
                 className="rounded-[14px] border border-outline bg-ivory p-5 shadow-[0_4px_24px_rgba(23,23,23,0.04)] sm:p-6"
               >
-                <div className="border-b border-outline-soft pb-3">
-                  <h2
-                    id="shared-clarifications-heading"
-                    className="text-[17px] font-semibold text-ink"
+                <div className="flex flex-col justify-between gap-3 border-b border-outline-soft pb-3 sm:flex-row sm:items-center">
+                  <div>
+                    <h2
+                      id="shared-clarifications-heading"
+                      className="text-[17px] font-semibold text-ink"
+                    >
+                      Clarification Questions ({workspace.clarifications.length})
+                    </h2>
+                    <p className="mt-1 text-[13px] text-ink-muted">
+                      Answer open questions or request clarification directly from the project lead.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClarificationReqError(null)
+                      setIsAskFormOpen((prev) => !prev)
+                    }}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-primary px-3.5 py-2 text-[12px] font-medium text-ivory transition-colors hover:bg-sidebar-surface"
                   >
-                    Clarification Questions ({workspace.clarifications.length})
-                  </h2>
-                  <p className="mt-1 text-[13px] text-ink-muted">
-                    Answer any open questions directly so the project lead can refine the final
-                    plan.
-                  </p>
+                    {isAskFormOpen ? (
+                      <X className="size-3.5 text-champagne" aria-hidden="true" />
+                    ) : (
+                      <Plus className="size-3.5 text-champagne" aria-hidden="true" />
+                    )}
+                    <span>{isAskFormOpen ? 'Close Question Form' : 'Ask a Question'}</span>
+                  </button>
                 </div>
+
+                {clarificationReqSuccess ? (
+                  <div
+                    role="status"
+                    className="mt-4 flex items-start gap-2 rounded-[10px] border border-olive/40 bg-olive-bg px-3.5 py-2.5 text-[13px] text-olive-fg"
+                  >
+                    <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                    <span>{clarificationReqSuccess}</span>
+                  </div>
+                ) : null}
+
+                {isAskFormOpen ? (
+                  <form
+                    onSubmit={handleSubmitClarificationRequest}
+                    className="mt-4 rounded-[12px] border border-champagne/60 bg-ivory-high p-4"
+                  >
+                    <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+                      <HelpCircle className="size-4 text-champagne" aria-hidden="true" />
+                      <span>Request Clarification from Project Owner</span>
+                    </div>
+
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <div className="flex flex-col gap-1">
+                        <label
+                          htmlFor="clarification-requester-name"
+                          className="text-[12px] font-medium text-ink"
+                        >
+                          Your Name <span className="text-terracotta-fg">*</span>
+                        </label>
+                        <input
+                          id="clarification-requester-name"
+                          type="text"
+                          maxLength={120}
+                          placeholder="e.g., Claire Morgan"
+                          value={clarificationRequesterName}
+                          disabled={isSubmittingClarificationReq}
+                          onChange={(e) => setClarificationRequesterName(e.target.value)}
+                          className="w-full rounded-[8px] border border-outline bg-ivory px-3 py-2 text-[13px] text-ink outline-none focus:border-primary disabled:opacity-60"
+                        />
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <label
+                          htmlFor="clarification-context-note"
+                          className="text-[12px] font-medium text-ink"
+                        >
+                          Brief Section / Context <span className="text-ink-muted">(optional)</span>
+                        </label>
+                        <input
+                          id="clarification-context-note"
+                          type="text"
+                          maxLength={2000}
+                          placeholder="e.g., Scope & Objectives · Mobile Offline Mode"
+                          value={clarificationContextNote}
+                          disabled={isSubmittingClarificationReq}
+                          onChange={(e) => setClarificationContextNote(e.target.value)}
+                          className="w-full rounded-[8px] border border-outline bg-ivory px-3 py-2 text-[13px] text-ink outline-none focus:border-primary disabled:opacity-60"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex flex-col gap-1">
+                      <label
+                        htmlFor="clarification-question-text"
+                        className="text-[12px] font-medium text-ink"
+                      >
+                        Clarification Question <span className="text-terracotta-fg">*</span>
+                      </label>
+                      <textarea
+                        id="clarification-question-text"
+                        rows={3}
+                        maxLength={2000}
+                        placeholder="What requirement, assumption, or deliverable needs further clarification?"
+                        value={clarificationQuestionText}
+                        disabled={isSubmittingClarificationReq}
+                        onChange={(e) => setClarificationQuestionText(e.target.value)}
+                        className="w-full rounded-[8px] border border-outline bg-ivory px-3 py-2 text-[13px] text-ink outline-none focus:border-primary disabled:opacity-60"
+                      />
+                    </div>
+
+                    {clarificationReqError ? (
+                      <p role="alert" className="mt-2 text-[12px] text-terracotta-fg">
+                        {clarificationReqError}
+                      </p>
+                    ) : null}
+
+                    <div className="mt-3 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={isSubmittingClarificationReq}
+                        onClick={() => setIsAskFormOpen(false)}
+                        className="rounded-[8px] border border-outline bg-ivory px-3 py-1.5 text-[12px] font-medium text-ink-muted hover:text-ink"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isSubmittingClarificationReq}
+                        className="inline-flex items-center gap-1.5 rounded-[8px] bg-primary px-4 py-1.5 text-[12px] font-medium text-ivory hover:bg-sidebar-surface disabled:opacity-60"
+                      >
+                        {isSubmittingClarificationReq ? (
+                          <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Send className="size-3.5 text-champagne" aria-hidden="true" />
+                        )}
+                        <span>Submit Clarification Request</span>
+                      </button>
+                    </div>
+                  </form>
+                ) : null}
+
+                {/* Client-Initiated Requests & Owner Responses */}
+                {clarificationRequests.length > 0 ? (
+                  <div className="mt-4 space-y-2.5 border-b border-outline-soft pb-4">
+                    <h3 className="text-[13px] font-semibold tracking-wide text-ink-muted uppercase">
+                      Submitted Clarification Requests ({clarificationRequests.length})
+                    </h3>
+                    <ul className="space-y-3">
+                      {clarificationRequests.map((reqItem) => {
+                        const reqStatusMeta = formatClientClarificationStatusMeta(reqItem.status)
+                        return (
+                          <li
+                            key={reqItem.id}
+                            className="rounded-[12px] border border-outline bg-ivory-high p-4"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[12px] font-medium text-ink">
+                                  Asked by {reqItem.requester_name}
+                                </span>
+                                <span className="text-[11px] text-ink-muted">
+                                  {formatReviewDateTime(reqItem.created_at)}
+                                </span>
+                              </div>
+                              <span
+                                className={cn(
+                                  'rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase',
+                                  reqStatusMeta.badgeClass,
+                                )}
+                              >
+                                {reqStatusMeta.label}
+                              </span>
+                            </div>
+
+                            <p className="mt-2 text-[14px] font-medium text-ink break-words">
+                              {reqItem.question}
+                            </p>
+
+                            {reqItem.context_note ? (
+                              <p className="mt-1 text-[12px] text-ink-muted">
+                                Context: {reqItem.context_note}
+                              </p>
+                            ) : null}
+
+                            {reqItem.owner_response ? (
+                              <div className="mt-2.5 rounded-[8px] border border-olive/35 bg-ivory p-3">
+                                <p className="text-[11px] font-semibold tracking-wide text-olive-fg uppercase">
+                                  Project Owner Response
+                                </p>
+                                <p className="mt-1 break-words whitespace-pre-wrap text-[13px] text-ink">
+                                  {reqItem.owner_response}
+                                </p>
+                              </div>
+                            ) : (
+                              <p className="mt-2 text-[12px] italic text-ink-muted">
+                                Awaiting project owner response.
+                              </p>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
 
                 {workspace.clarifications.length === 0 ? (
                   <p className="mt-4 text-[13px] text-ink-muted">
@@ -665,6 +1028,214 @@ export function PublicClientReviewPage() {
               </section>
             )}
 
+            {/* Standalone Two-Way Comment Thread */}
+            <section
+              aria-labelledby="shared-comments-heading"
+              className="rounded-[14px] border border-outline bg-ivory p-5 shadow-[0_4px_24px_rgba(23,23,23,0.04)] sm:p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-soft pb-3">
+                <div>
+                  <h2 id="shared-comments-heading" className="text-[17px] font-semibold text-ink">
+                    Project Discussion Thread ({comments.length})
+                  </h2>
+                  <p className="mt-1 text-[13px] text-ink-muted">
+                    Collaborate directly with the project owner on scope notes, questions, and
+                    feedback.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isLoadingComments}
+                  onClick={() => {
+                    void handleRefreshComments()
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-[8px] border border-outline bg-ivory-high px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-cream-low disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={cn('size-3.5', isLoadingComments && 'animate-spin')}
+                    aria-hidden="true"
+                  />
+                  <span>Refresh Thread</span>
+                </button>
+              </div>
+
+              {commentSuccess ? (
+                <div
+                  role="status"
+                  className="mt-4 flex items-start gap-2 rounded-[10px] border border-olive/40 bg-olive-bg px-3.5 py-2.5 text-[13px] text-olive-fg"
+                >
+                  <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>{commentSuccess}</span>
+                </div>
+              ) : null}
+
+              {commentError ? (
+                <div
+                  role="alert"
+                  className="mt-4 flex items-start gap-2 rounded-[10px] border border-terracotta/40 bg-terracotta-bg px-3.5 py-2.5 text-[13px] text-terracotta-fg"
+                >
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>{commentError}</span>
+                </div>
+              ) : null}
+
+              {isLoadingComments ? (
+                <div className="mt-4 flex items-center gap-2 text-[13px] text-ink-muted">
+                  <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />
+                  <span>Refreshing conversation...</span>
+                </div>
+              ) : comments.length === 0 ? (
+                <div className="mt-4 rounded-[10px] border border-dashed border-outline bg-ivory-high p-4 text-[13px] text-ink-muted">
+                  No comments yet. Start the conversation with your project lead below.
+                </div>
+              ) : (
+                <ul className="mt-4 space-y-2.5">
+                  {comments.map((item) => {
+                    const parent = item.parent_comment_id
+                      ? commentsById.get(item.parent_comment_id)
+                      : undefined
+                    return (
+                      <li
+                        key={item.id}
+                        className={cn(
+                          'rounded-[10px] border p-3.5',
+                          item.author_role === 'OWNER'
+                            ? 'border-champagne/60 bg-ivory-high'
+                            : 'border-outline bg-ivory',
+                        )}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={cn(
+                                'rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase',
+                                item.author_role === 'OWNER'
+                                  ? 'border-primary bg-primary text-ivory'
+                                  : 'border-outline bg-cream-low text-ink',
+                              )}
+                            >
+                              {item.author_role === 'OWNER' ? 'Project Owner' : 'Client'}
+                            </span>
+                            <span className="text-[13px] font-medium text-ink">
+                              {item.author_name}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-ink-muted">
+                              {formatReviewDateTime(item.created_at)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReplyParentComment(item)
+                                setCommentError(null)
+                              }}
+                              className="inline-flex items-center gap-1 rounded-[6px] border border-outline bg-ivory-high px-2 py-0.5 text-[11px] font-medium text-ink hover:bg-cream-low"
+                            >
+                              <Reply className="size-3" aria-hidden="true" />
+                              <span>Reply</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {parent ? (
+                          <div className="mt-2 rounded-[6px] border-l-2 border-champagne bg-cream-low/60 px-2.5 py-1.5 text-[12px] text-ink-muted">
+                            <span className="font-medium text-ink">
+                              Replying to {parent.author_name}:
+                            </span>{' '}
+                            <span className="line-clamp-2">{parent.body}</span>
+                          </div>
+                        ) : null}
+
+                        <p className="mt-2 break-words whitespace-pre-wrap text-[14px] leading-[21px] text-ink">
+                          {item.body}
+                        </p>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+
+              <form
+                onSubmit={handleSubmitComment}
+                className="mt-4 rounded-[12px] border border-outline bg-ivory-high p-4"
+              >
+                {replyParentComment ? (
+                  <div className="mb-3 flex items-center justify-between gap-2 rounded-[8px] border border-champagne/50 bg-ivory px-3 py-1.5 text-[12px] text-ink">
+                    <span className="truncate">
+                      Replying to <strong>{replyParentComment.author_name}</strong>:{' '}
+                      {replyParentComment.body}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setReplyParentComment(null)}
+                      aria-label="Cancel reply"
+                      className="rounded p-0.5 text-ink-muted hover:text-ink"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : null}
+
+                <div className="grid gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="shared-comment-author-input"
+                      className="text-[12px] font-medium text-ink"
+                    >
+                      Your Name <span className="text-terracotta-fg">*</span>
+                    </label>
+                    <input
+                      id="shared-comment-author-input"
+                      type="text"
+                      maxLength={120}
+                      placeholder="e.g., Claire Morgan"
+                      value={commentAuthorName}
+                      disabled={isPostingComment}
+                      onChange={(e) => setCommentAuthorName(e.target.value)}
+                      className="w-full rounded-[8px] border border-outline bg-ivory px-3 py-2 text-[13px] text-ink outline-none focus:border-primary disabled:opacity-60 sm:max-w-xs"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="shared-comment-body-input"
+                      className="text-[12px] font-medium text-ink"
+                    >
+                      Comment <span className="text-terracotta-fg">*</span>
+                    </label>
+                    <textarea
+                      id="shared-comment-body-input"
+                      rows={3}
+                      maxLength={4000}
+                      placeholder="Leave a note, ask a follow-up, or reply to an owner message..."
+                      value={commentBody}
+                      disabled={isPostingComment}
+                      onChange={(e) => setCommentBody(e.target.value)}
+                      className="w-full rounded-[8px] border border-outline bg-ivory px-3 py-2 text-[13px] text-ink outline-none focus:border-primary disabled:opacity-60"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={isPostingComment}
+                    className="inline-flex items-center gap-1.5 rounded-[8px] bg-primary px-4 py-2 text-[12px] font-medium text-ivory hover:bg-sidebar-surface disabled:opacity-60"
+                  >
+                    {isPostingComment ? (
+                      <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Send className="size-3.5 text-champagne" aria-hidden="true" />
+                    )}
+                    <span>{replyParentComment ? 'Send Reply' : 'Post Comment'}</span>
+                  </button>
+                </div>
+              </form>
+            </section>
+
             {/* Client Decision & Feedback Section */}
             <section
               aria-labelledby="decision-heading"
@@ -712,7 +1283,7 @@ export function PublicClientReviewPage() {
                     placeholder="e.g., Claire Morgan"
                     value={reviewerName}
                     disabled={isSubmittingDecision}
-                    onChange={(e) => setReviewerName(e.target.value)}
+                    onChange={(e) => handleSyncParticipantName(e.target.value)}
                     className="w-full rounded-[8px] border border-outline bg-ivory px-3 py-2 text-[14px] text-ink outline-none focus:border-primary disabled:opacity-60"
                   />
                 </div>

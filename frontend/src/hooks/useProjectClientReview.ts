@@ -7,6 +7,10 @@ import {
 import type {
   ApprovalStatus,
   OwnerBriefReviewItem,
+  OwnerClarificationRequestItem,
+  OwnerClarificationRequestUpdateRequest,
+  OwnerCommentCreateRequest,
+  OwnerCommentItem,
   ShareLinkCreateRequest,
   ShareLinkSummary,
 } from '@/types'
@@ -21,6 +25,7 @@ export interface EphemeralShareInvite {
 interface UseProjectClientReviewOptions {
   projectId: string | null
   hasBrief: boolean
+  isActive?: boolean
   initialApprovalStatus: ApprovalStatus
   onApprovalStatusChange?: (status: ApprovalStatus) => void
 }
@@ -32,11 +37,15 @@ interface ScopedReviewData {
   totalReviews: number
   hasMoreReviews: boolean
   approvalStatus: ApprovalStatus
+  comments: OwnerCommentItem[]
+  unreadClientCommentCount: number
+  clarificationRequests: OwnerClarificationRequestItem[]
 }
 
 export function useProjectClientReview({
   projectId,
   hasBrief,
+  isActive = true,
   initialApprovalStatus,
   onApprovalStatusChange,
 }: UseProjectClientReviewOptions) {
@@ -45,8 +54,12 @@ export function useProjectClientReview({
   const [scopedData, setScopedData] = useState<ScopedReviewData | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
+  const [isPostingComment, setIsPostingComment] = useState(false)
   const [isLoadingMoreReviews, setIsLoadingMoreReviews] = useState(false)
   const [mutatingLinkIds, setMutatingLinkIds] = useState<Set<string>>(() => new Set())
+  const [mutatingClarificationRequestIds, setMutatingClarificationRequestIds] = useState<
+    Set<string>
+  >(() => new Set())
 
   const [loadErrorState, setLoadErrorState] = useState<{
     projectId: string
@@ -69,6 +82,9 @@ export function useProjectClientReview({
   const totalReviews = isCurrentScope ? scopedData.totalReviews : 0
   const hasMoreReviews = isCurrentScope ? scopedData.hasMoreReviews : false
   const approvalStatus = isCurrentScope ? scopedData.approvalStatus : initialApprovalStatus
+  const comments = isCurrentScope ? scopedData.comments : []
+  const unreadClientCommentCount = isCurrentScope ? scopedData.unreadClientCommentCount : 0
+  const clarificationRequests = isCurrentScope ? scopedData.clarificationRequests : []
   const loadError =
     projectId && loadErrorState?.projectId === projectId ? loadErrorState.message : null
   const actionError =
@@ -85,13 +101,15 @@ export function useProjectClientReview({
       setIsLoading(true)
       setLoadErrorState((prev) => (prev?.projectId === targetProjectId ? null : prev))
       try {
-        const [linksResp, reviewsResp] = await Promise.all([
+        const [linksResp, reviewsResp, commentsResp, clarificationReqResp] = await Promise.all([
           api.listShareLinks(targetProjectId, signal),
           api.listProjectReviews(
             targetProjectId,
             { limit: REVIEWS_PAGE_SIZE, offset: 0 },
             signal,
           ),
+          api.listProjectComments(targetProjectId, undefined, signal),
+          api.listProjectClarificationRequests(targetProjectId, undefined, signal),
         ])
         setScopedData({
           projectId: targetProjectId,
@@ -100,6 +118,9 @@ export function useProjectClientReview({
           totalReviews: reviewsResp.total,
           hasMoreReviews: reviewsResp.has_more,
           approvalStatus: reviewsResp.approval_status,
+          comments: commentsResp.items,
+          unreadClientCommentCount: commentsResp.unread_client_count,
+          clarificationRequests: clarificationReqResp.items,
         })
         onApprovalStatusChange?.(reviewsResp.approval_status)
       } catch (err) {
@@ -122,13 +143,16 @@ export function useProjectClientReview({
   )
 
   useEffect(() => {
-    if (!projectId || !hasBrief) {
+    if (!projectId || !hasBrief || !isActive) {
+      return
+    }
+    if (scopedData?.projectId === projectId) {
       return
     }
     const controller = new AbortController()
     void loadLinksAndReviews(projectId, controller.signal)
     return () => controller.abort()
-  }, [projectId, hasBrief, loadLinksAndReviews])
+  }, [projectId, hasBrief, isActive, scopedData?.projectId, loadLinksAndReviews])
 
   const refresh = useCallback(async () => {
     if (!projectId || !hasBrief) {
@@ -159,6 +183,9 @@ export function useProjectClientReview({
                   totalReviews: 0,
                   hasMoreReviews: false,
                   approvalStatus: created.approval_status,
+                  comments: [],
+                  unreadClientCommentCount: 0,
+                  clarificationRequests: [],
                 }
           return {
             ...base,
@@ -312,6 +339,140 @@ export function useProjectClientReview({
     }
   }, [api, hasMoreReviews, isLoadingMoreReviews, onApprovalStatusChange, projectId, reviews.length])
 
+  const createOwnerComment = useCallback(
+    async (payload: OwnerCommentCreateRequest): Promise<boolean> => {
+      if (!projectId) {
+        return false
+      }
+      setIsPostingComment(true)
+      setActionErrorState(null)
+      setActionNoticeState(null)
+      try {
+        const created = await api.createProjectComment(projectId, payload)
+        setScopedData((prev) => {
+          if (!prev || prev.projectId !== projectId) {
+            return prev
+          }
+          return {
+            ...prev,
+            comments: [...prev.comments, created],
+          }
+        })
+        setActionNoticeState({
+          projectId,
+          message: 'Reply posted to client conversation.',
+        })
+        return true
+      } catch (err) {
+        setActionErrorState({
+          projectId,
+          message: formatClientReviewError(err, 'owner', 'Unable to post comment reply.'),
+        })
+        return false
+      } finally {
+        setIsPostingComment(false)
+      }
+    },
+    [api, projectId],
+  )
+
+  const markCommentsRead = useCallback(
+    async (shareLinkId?: string): Promise<void> => {
+      if (!projectId) {
+        return
+      }
+      setActionErrorState(null)
+      try {
+        const res = await api.markProjectCommentsRead(projectId, {
+          share_link_id: shareLinkId ?? null,
+        })
+        const nowIso = new Date().toISOString()
+        setScopedData((prev) => {
+          if (!prev || prev.projectId !== projectId) {
+            return prev
+          }
+          return {
+            ...prev,
+            unreadClientCommentCount: res.unread_client_count,
+            comments: prev.comments.map((item) => {
+              if (item.author_role !== 'CLIENT' || item.owner_read_at !== null) {
+                return item
+              }
+              if (shareLinkId && item.share_link_id !== shareLinkId) {
+                return item
+              }
+              return { ...item, owner_read_at: nowIso }
+            }),
+          }
+        })
+      } catch (err) {
+        setActionErrorState({
+          projectId,
+          message: formatClientReviewError(err, 'owner', 'Unable to mark comments as read.'),
+        })
+      }
+    },
+    [api, projectId],
+  )
+
+  const updateClarificationRequest = useCallback(
+    async (
+      requestId: string,
+      payload: OwnerClarificationRequestUpdateRequest,
+    ): Promise<boolean> => {
+      if (!projectId) {
+        return false
+      }
+      setActionErrorState(null)
+      setActionNoticeState(null)
+      setMutatingClarificationRequestIds((prev) => new Set(prev).add(requestId))
+      try {
+        const updated = await api.updateProjectClarificationRequest(
+          projectId,
+          requestId,
+          payload,
+        )
+        setScopedData((prev) =>
+          prev && prev.projectId === projectId
+            ? {
+                ...prev,
+                clarificationRequests: prev.clarificationRequests.map((item) =>
+                  item.id === updated.id ? updated : item,
+                ),
+              }
+            : prev,
+        )
+        setActionNoticeState({
+          projectId,
+          message:
+            updated.status === 'RESOLVED'
+              ? 'Client clarification request marked resolved.'
+              : updated.status === 'ANSWERED'
+                ? 'Response saved and visible on the client review link.'
+                : 'Clarification request reopened.',
+        })
+        return true
+      } catch (err) {
+        setActionErrorState({
+          projectId,
+          message: formatClientReviewError(
+            err,
+            'owner',
+            'Unable to update client clarification request.',
+          ),
+        })
+        return false
+      } finally {
+        setMutatingClarificationRequestIds((prev) => {
+          const next = new Set(prev)
+          next.delete(requestId)
+          return next
+        })
+      }
+    },
+    [api, projectId],
+  )
+
   const dismissNewlyCreatedInvite = useCallback(() => {
     setNewlyCreatedInviteState(null)
   }, [])
@@ -327,10 +488,15 @@ export function useProjectClientReview({
     totalReviews,
     hasMoreReviews,
     approvalStatus,
+    comments,
+    unreadClientCommentCount,
+    clarificationRequests,
     isLoading,
     isCreating,
+    isPostingComment,
     isLoadingMoreReviews,
     mutatingLinkIds,
+    mutatingClarificationRequestIds,
     loadError,
     actionError,
     actionNotice,
@@ -340,6 +506,9 @@ export function useProjectClientReview({
     refreshShareLinkStatus,
     revokeShareLink,
     loadMoreReviews,
+    createOwnerComment,
+    markCommentsRead,
+    updateClarificationRequest,
     dismissNewlyCreatedInvite,
     clearFeedback,
   }

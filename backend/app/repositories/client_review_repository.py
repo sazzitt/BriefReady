@@ -10,15 +10,20 @@ from uuid import UUID
 import asyncpg
 
 from app.db.context import share_transaction, validate_share_token_hash
-from app.repositories._base import DbActor, decode_str_list, scoped_connection
+from app.repositories._base import DbActor, decode_jsonb, decode_str_list, scoped_connection
 from app.repositories.models import (
     ApprovalStatus,
     BriefSourceType,
+    ClientClarificationRequestRecord,
+    ClientClarificationStatus,
     ProjectBriefReviewRecord,
+    ProjectCommentRecord,
     ProjectShareLinkRecord,
     ReviewDecision,
     SharedBriefRecord,
     SharedClarificationRecord,
+    SharedClarificationRequestRecord,
+    SharedCommentRecord,
     SharedProjectContextRecord,
     SharedReviewRecord,
 )
@@ -63,19 +68,41 @@ def _row_to_owner_review(row: Mapping[str, Any]) -> ProjectBriefReviewRecord:
     )
 
 
+def _parse_pg_uuid(value: Any) -> UUID:
+    return value if isinstance(value, UUID) else UUID(str(value))
+
+
+def _parse_pg_optional_uuid(value: Any) -> UUID | None:
+    if value is None:
+        return None
+    return _parse_pg_uuid(value)
+
+
+def _parse_pg_dt(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def _parse_pg_optional_dt(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    return _parse_pg_dt(value)
+
+
 def _row_to_shared_context(row: Mapping[str, Any]) -> SharedProjectContextRecord:
     return SharedProjectContextRecord(
-        project_id=row["project_id"],
+        project_id=_parse_pg_uuid(row["project_id"]),
         title=row["title"],
         approval_status=row["approval_status"],
         allow_clarifications=bool(row["allow_clarifications"]),
-        expires_at=row["expires_at"],
+        expires_at=_parse_pg_dt(row["expires_at"]),
     )
 
 
 def _row_to_shared_brief(row: Mapping[str, Any]) -> SharedBriefRecord:
     return SharedBriefRecord(
-        id=row["id"],
+        id=_parse_pg_uuid(row["id"]),
         version=int(row["version"]),
         source_type=row["source_type"],  # type: ignore[arg-type]
         title=row["title"],
@@ -88,34 +115,97 @@ def _row_to_shared_brief(row: Mapping[str, Any]) -> SharedBriefRecord:
         assumptions=decode_str_list(row["assumptions"]),
         revision_note=row.get("revision_note"),
         restored_from_version=row.get("restored_from_version"),
-        created_at=row["created_at"],
-        updated_at=row.get("updated_at") or row["created_at"],
+        created_at=_parse_pg_dt(row["created_at"]),
+        updated_at=_parse_pg_optional_dt(row.get("updated_at")) or _parse_pg_dt(row["created_at"]),
     )
 
 
 def _row_to_shared_clarification(row: Mapping[str, Any]) -> SharedClarificationRecord:
     return SharedClarificationRecord(
-        id=row["id"],
+        id=_parse_pg_uuid(row["id"]),
         question_code=row["question_code"],
         question=row["question"],
         priority=ClarificationPriority(row["priority"]),
         reason=row["reason"],
         answered=bool(row["answered"]),
         answer=row.get("answer"),
-        answered_at=row.get("answered_at"),
+        answered_at=_parse_pg_optional_dt(row.get("answered_at")),
         display_order=int(row["display_order"]),
     )
 
 
 def _row_to_shared_review(row: Mapping[str, Any]) -> SharedReviewRecord:
     return SharedReviewRecord(
-        id=row["id"],
-        project_brief_id=row["project_brief_id"],
+        id=_parse_pg_uuid(row["id"]),
+        project_brief_id=_parse_pg_uuid(row["project_brief_id"]),
         brief_version=int(row["brief_version"]),
         decision=row["decision"],
         reviewer_name=row["reviewer_name"],
         feedback=row.get("feedback"),
+        created_at=_parse_pg_dt(row["created_at"]),
+    )
+
+
+def _row_to_owner_comment(row: Mapping[str, Any]) -> ProjectCommentRecord:
+    return ProjectCommentRecord(
+        id=row["id"],
+        project_id=row["project_id"],
+        share_link_id=row["share_link_id"],
+        share_link_label=row.get("share_link_label"),
+        parent_comment_id=row.get("parent_comment_id"),
+        author_role=row["author_role"],
+        author_name=row["author_name"],
+        body=row["body"],
+        owner_read_at=row.get("owner_read_at"),
         created_at=row["created_at"],
+    )
+
+
+def _row_to_shared_comment(row: Mapping[str, Any]) -> SharedCommentRecord:
+    return SharedCommentRecord(
+        id=_parse_pg_uuid(row["id"]),
+        parent_comment_id=_parse_pg_optional_uuid(row.get("parent_comment_id")),
+        author_role=row["author_role"],
+        author_name=row["author_name"],
+        body=row["body"],
+        created_at=_parse_pg_dt(row["created_at"]),
+    )
+
+
+def _row_to_owner_clarification_request(
+    row: Mapping[str, Any],
+) -> ClientClarificationRequestRecord:
+    return ClientClarificationRequestRecord(
+        id=row["id"],
+        project_id=row["project_id"],
+        share_link_id=row["share_link_id"],
+        share_link_label=row.get("share_link_label"),
+        requester_name=row["requester_name"],
+        question=row["question"],
+        context_note=row.get("context_note"),
+        status=row["status"],
+        owner_response=row.get("owner_response"),
+        responded_at=row.get("responded_at"),
+        resolved_at=row.get("resolved_at"),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _row_to_shared_clarification_request(
+    row: Mapping[str, Any],
+) -> SharedClarificationRequestRecord:
+    return SharedClarificationRequestRecord(
+        id=_parse_pg_uuid(row["id"]),
+        requester_name=row["requester_name"],
+        question=row["question"],
+        context_note=row.get("context_note"),
+        status=row["status"],
+        owner_response=row.get("owner_response"),
+        responded_at=_parse_pg_optional_dt(row.get("responded_at")),
+        resolved_at=_parse_pg_optional_dt(row.get("resolved_at")),
+        created_at=_parse_pg_dt(row["created_at"]),
+        updated_at=_parse_pg_dt(row["updated_at"]),
     )
 
 
@@ -392,3 +482,555 @@ class ClientReviewRepository:
                     query, decision, reviewer_name, reviewer_email, feedback
                 )
         return _row_to_shared_review(row) if row is not None else None
+
+    # ------------------------------------------------------------------
+    # Owner Comment Thread & Client Clarification Request Operations
+    # ------------------------------------------------------------------
+
+    async def list_comments_for_owner(
+        self,
+        actor: DbActor,
+        project_id: UUID,
+        *,
+        share_link_id: UUID | None = None,
+        connection: asyncpg.Connection | None = None,
+    ) -> tuple[list[ProjectCommentRecord], int]:
+        """List chronological comments for an owned project plus unread client count."""
+        async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            if share_link_id is None:
+                rows = await conn.fetch(
+                    """
+                    SELECT
+                        c.id,
+                        c.project_id,
+                        c.share_link_id,
+                        sl.label AS share_link_label,
+                        c.parent_comment_id,
+                        c.author_role,
+                        c.author_name,
+                        c.body,
+                        c.owner_read_at,
+                        c.created_at
+                    FROM public.project_comments AS c
+                    JOIN public.project_share_links AS sl
+                      ON sl.project_id = c.project_id
+                     AND sl.id = c.share_link_id
+                    WHERE c.project_id = $1
+                    ORDER BY c.created_at ASC, c.id ASC
+                    """.strip(),
+                    project_id,
+                )
+            else:
+                rows = await conn.fetch(
+                    """
+                    SELECT
+                        c.id,
+                        c.project_id,
+                        c.share_link_id,
+                        sl.label AS share_link_label,
+                        c.parent_comment_id,
+                        c.author_role,
+                        c.author_name,
+                        c.body,
+                        c.owner_read_at,
+                        c.created_at
+                    FROM public.project_comments AS c
+                    JOIN public.project_share_links AS sl
+                      ON sl.project_id = c.project_id
+                     AND sl.id = c.share_link_id
+                    WHERE c.project_id = $1
+                      AND c.share_link_id = $2
+                    ORDER BY c.created_at ASC, c.id ASC
+                    """.strip(),
+                    project_id,
+                    share_link_id,
+                )
+            unread_count = await conn.fetchval(
+                """
+                SELECT COUNT(*)
+                FROM public.project_comments
+                WHERE project_id = $1
+                  AND author_role = 'CLIENT'
+                  AND owner_read_at IS NULL
+                """.strip(),
+                project_id,
+            )
+        return [_row_to_owner_comment(row) for row in rows], int(unread_count or 0)
+
+    async def get_comment_for_owner(
+        self,
+        actor: DbActor,
+        project_id: UUID,
+        comment_id: UUID,
+        *,
+        connection: asyncpg.Connection | None = None,
+    ) -> ProjectCommentRecord | None:
+        """Fetch one comment owned by the active project actor."""
+        async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT
+                    c.id,
+                    c.project_id,
+                    c.share_link_id,
+                    sl.label AS share_link_label,
+                    c.parent_comment_id,
+                    c.author_role,
+                    c.author_name,
+                    c.body,
+                    c.owner_read_at,
+                    c.created_at
+                FROM public.project_comments AS c
+                JOIN public.project_share_links AS sl
+                  ON sl.project_id = c.project_id
+                 AND sl.id = c.share_link_id
+                WHERE c.project_id = $1
+                  AND c.id = $2
+                """.strip(),
+                project_id,
+                comment_id,
+            )
+        return _row_to_owner_comment(row) if row is not None else None
+
+    async def create_owner_comment(
+        self,
+        actor: DbActor,
+        *,
+        project_id: UUID,
+        share_link_id: UUID,
+        parent_comment_id: UUID | None,
+        author_name: str,
+        body: str,
+        connection: asyncpg.Connection | None = None,
+    ) -> ProjectCommentRecord:
+        """Insert an OWNER comment or reply under strict Strategy B tenant RLS."""
+        async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            row = await conn.fetchrow(
+                """
+                WITH inserted AS (
+                    INSERT INTO public.project_comments (
+                        project_id,
+                        share_link_id,
+                        parent_comment_id,
+                        author_role,
+                        author_name,
+                        body
+                    )
+                    VALUES ($1, $2, $3, 'OWNER', $4, $5)
+                    RETURNING
+                        id,
+                        project_id,
+                        share_link_id,
+                        parent_comment_id,
+                        author_role,
+                        author_name,
+                        body,
+                        owner_read_at,
+                        created_at
+                )
+                SELECT
+                    i.id,
+                    i.project_id,
+                    i.share_link_id,
+                    sl.label AS share_link_label,
+                    i.parent_comment_id,
+                    i.author_role,
+                    i.author_name,
+                    i.body,
+                    i.owner_read_at,
+                    i.created_at
+                FROM inserted AS i
+                JOIN public.project_share_links AS sl
+                  ON sl.project_id = i.project_id
+                 AND sl.id = i.share_link_id
+                """.strip(),
+                project_id,
+                share_link_id,
+                parent_comment_id,
+                author_name,
+                body,
+            )
+        assert row is not None
+        return _row_to_owner_comment(row)
+
+    async def mark_client_comments_read(
+        self,
+        actor: DbActor,
+        *,
+        project_id: UUID,
+        share_link_id: UUID | None = None,
+        connection: asyncpg.Connection | None = None,
+    ) -> tuple[int, int]:
+        """Mark unread CLIENT comments as read and return (marked_count, remaining_unread)."""
+        async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            if share_link_id is None:
+                marked = await conn.fetchval(
+                    """
+                    WITH updated AS (
+                        UPDATE public.project_comments
+                        SET owner_read_at = now()
+                        WHERE project_id = $1
+                          AND author_role = 'CLIENT'
+                          AND owner_read_at IS NULL
+                        RETURNING id
+                    )
+                    SELECT COUNT(*) FROM updated
+                    """.strip(),
+                    project_id,
+                )
+            else:
+                marked = await conn.fetchval(
+                    """
+                    WITH updated AS (
+                        UPDATE public.project_comments
+                        SET owner_read_at = now()
+                        WHERE project_id = $1
+                          AND share_link_id = $2
+                          AND author_role = 'CLIENT'
+                          AND owner_read_at IS NULL
+                        RETURNING id
+                    )
+                    SELECT COUNT(*) FROM updated
+                    """.strip(),
+                    project_id,
+                    share_link_id,
+                )
+            remaining = await conn.fetchval(
+                """
+                SELECT COUNT(*)
+                FROM public.project_comments
+                WHERE project_id = $1
+                  AND author_role = 'CLIENT'
+                  AND owner_read_at IS NULL
+                """.strip(),
+                project_id,
+            )
+        return int(marked or 0), int(remaining or 0)
+
+    async def list_clarification_requests_for_owner(
+        self,
+        actor: DbActor,
+        project_id: UUID,
+        *,
+        status: ClientClarificationStatus | None = None,
+        connection: asyncpg.Connection | None = None,
+    ) -> list[ClientClarificationRequestRecord]:
+        """List client-initiated clarification requests for an owned project newest first."""
+        async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            if status is None:
+                rows = await conn.fetch(
+                    """
+                    SELECT
+                        cr.id,
+                        cr.project_id,
+                        cr.share_link_id,
+                        sl.label AS share_link_label,
+                        cr.requester_name,
+                        cr.question,
+                        cr.context_note,
+                        cr.status,
+                        cr.owner_response,
+                        cr.responded_at,
+                        cr.resolved_at,
+                        cr.created_at,
+                        cr.updated_at
+                    FROM public.client_clarification_requests AS cr
+                    JOIN public.project_share_links AS sl
+                      ON sl.project_id = cr.project_id
+                     AND sl.id = cr.share_link_id
+                    WHERE cr.project_id = $1
+                    ORDER BY cr.created_at DESC, cr.id DESC
+                    """.strip(),
+                    project_id,
+                )
+            else:
+                rows = await conn.fetch(
+                    """
+                    SELECT
+                        cr.id,
+                        cr.project_id,
+                        cr.share_link_id,
+                        sl.label AS share_link_label,
+                        cr.requester_name,
+                        cr.question,
+                        cr.context_note,
+                        cr.status,
+                        cr.owner_response,
+                        cr.responded_at,
+                        cr.resolved_at,
+                        cr.created_at,
+                        cr.updated_at
+                    FROM public.client_clarification_requests AS cr
+                    JOIN public.project_share_links AS sl
+                      ON sl.project_id = cr.project_id
+                     AND sl.id = cr.share_link_id
+                    WHERE cr.project_id = $1
+                      AND cr.status = $2
+                    ORDER BY cr.created_at DESC, cr.id DESC
+                    """.strip(),
+                    project_id,
+                    status,
+                )
+        return [_row_to_owner_clarification_request(row) for row in rows]
+
+    async def get_clarification_request_for_owner(
+        self,
+        actor: DbActor,
+        project_id: UUID,
+        request_id: UUID,
+        *,
+        connection: asyncpg.Connection | None = None,
+    ) -> ClientClarificationRequestRecord | None:
+        """Fetch a single client clarification request owned by the active actor."""
+        async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT
+                    cr.id,
+                    cr.project_id,
+                    cr.share_link_id,
+                    sl.label AS share_link_label,
+                    cr.requester_name,
+                    cr.question,
+                    cr.context_note,
+                    cr.status,
+                    cr.owner_response,
+                    cr.responded_at,
+                    cr.resolved_at,
+                    cr.created_at,
+                    cr.updated_at
+                FROM public.client_clarification_requests AS cr
+                JOIN public.project_share_links AS sl
+                  ON sl.project_id = cr.project_id
+                 AND sl.id = cr.share_link_id
+                WHERE cr.project_id = $1
+                  AND cr.id = $2
+                """.strip(),
+                project_id,
+                request_id,
+            )
+        return _row_to_owner_clarification_request(row) if row is not None else None
+
+    async def update_clarification_request_for_owner(
+        self,
+        actor: DbActor,
+        *,
+        project_id: UUID,
+        request_id: UUID,
+        status: ClientClarificationStatus,
+        owner_response: str | None,
+        connection: asyncpg.Connection | None = None,
+    ) -> ClientClarificationRequestRecord | None:
+        """Update response/status on one client clarification request under owner RLS."""
+        async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
+            row = await conn.fetchrow(
+                """
+                WITH updated AS (
+                    UPDATE public.client_clarification_requests
+                    SET status = $1,
+                        owner_response = $2
+                    WHERE project_id = $3
+                      AND id = $4
+                    RETURNING
+                        id,
+                        project_id,
+                        share_link_id,
+                        requester_name,
+                        question,
+                        context_note,
+                        status,
+                        owner_response,
+                        responded_at,
+                        resolved_at,
+                        created_at,
+                        updated_at
+                )
+                SELECT
+                    u.id,
+                    u.project_id,
+                    u.share_link_id,
+                    sl.label AS share_link_label,
+                    u.requester_name,
+                    u.question,
+                    u.context_note,
+                    u.status,
+                    u.owner_response,
+                    u.responded_at,
+                    u.resolved_at,
+                    u.created_at,
+                    u.updated_at
+                FROM updated AS u
+                JOIN public.project_share_links AS sl
+                  ON sl.project_id = u.project_id
+                 AND sl.id = u.share_link_id
+                """.strip(),
+                status,
+                owner_response,
+                project_id,
+                request_id,
+            )
+        return _row_to_owner_clarification_request(row) if row is not None else None
+
+    # ------------------------------------------------------------------
+    # Public Share-Token Comment & Clarification Request RPCs
+    # ------------------------------------------------------------------
+
+    async def list_shared_comments(
+        self,
+        share_token_hash: str,
+        *,
+        connection: asyncpg.Connection | None = None,
+    ) -> list[SharedCommentRecord]:
+        """Invoke public.list_shared_comments() strictly scoped to this share link."""
+        query = (
+            "SELECT id, parent_comment_id, author_role, author_name, body, created_at "
+            "FROM public.list_shared_comments()"
+        )
+        if connection is not None:
+            rows = await connection.fetch(query)
+        else:
+            async with share_transaction(share_token_hash, pool=self._pool) as conn:
+                rows = await conn.fetch(query)
+        return [_row_to_shared_comment(row) for row in rows]
+
+    async def create_shared_comment(
+        self,
+        share_token_hash: str,
+        *,
+        author_name: str,
+        body: str,
+        parent_comment_id: UUID | None = None,
+        connection: asyncpg.Connection | None = None,
+    ) -> SharedCommentRecord | None:
+        """Invoke public.create_shared_comment() strictly under active share link."""
+        query = (
+            "SELECT id, parent_comment_id, author_role, author_name, body, created_at "
+            "FROM public.create_shared_comment($1, $2, $3)"
+        )
+        if connection is not None:
+            row = await connection.fetchrow(query, author_name, body, parent_comment_id)
+        else:
+            async with share_transaction(share_token_hash, pool=self._pool) as conn:
+                row = await conn.fetchrow(query, author_name, body, parent_comment_id)
+        return _row_to_shared_comment(row) if row is not None else None
+
+    async def list_shared_clarification_requests(
+        self,
+        share_token_hash: str,
+        *,
+        connection: asyncpg.Connection | None = None,
+    ) -> list[SharedClarificationRequestRecord]:
+        """Invoke public.list_shared_clarification_requests() scoped to this share link."""
+        query = (
+            "SELECT id, requester_name, question, context_note, status, owner_response, "
+            "responded_at, resolved_at, created_at, updated_at "
+            "FROM public.list_shared_clarification_requests()"
+        )
+        if connection is not None:
+            rows = await connection.fetch(query)
+        else:
+            async with share_transaction(share_token_hash, pool=self._pool) as conn:
+                rows = await conn.fetch(query)
+        return [_row_to_shared_clarification_request(row) for row in rows]
+
+    async def create_shared_clarification_request(
+        self,
+        share_token_hash: str,
+        *,
+        requester_name: str,
+        question: str,
+        context_note: str | None = None,
+        connection: asyncpg.Connection | None = None,
+    ) -> SharedClarificationRequestRecord | None:
+        """Invoke public.create_shared_clarification_request() strictly under active link."""
+        query = (
+            "SELECT id, requester_name, question, context_note, status, owner_response, "
+            "responded_at, resolved_at, created_at, updated_at "
+            "FROM public.create_shared_clarification_request($1, $2, $3)"
+        )
+        if connection is not None:
+            row = await connection.fetchrow(query, requester_name, question, context_note)
+        else:
+            async with share_transaction(share_token_hash, pool=self._pool) as conn:
+                row = await conn.fetchrow(query, requester_name, question, context_note)
+        return _row_to_shared_clarification_request(row) if row is not None else None
+
+    async def get_shared_workspace_bundle(
+        self,
+        share_token_hash: str,
+        *,
+        connection: asyncpg.Connection | None = None,
+    ) -> dict[str, Any] | None:
+        """Fetch the complete sanitized client review bundle in ONE SQL round trip."""
+        query = """
+        SELECT pg_catalog.json_build_object(
+            'context', (
+                SELECT pg_catalog.row_to_json(c)
+                FROM public.get_shared_project_context() AS c
+                LIMIT 1
+            ),
+            'brief', (
+                SELECT pg_catalog.row_to_json(b)
+                FROM public.get_shared_current_brief() AS b
+                LIMIT 1
+            ),
+            'clarifications', COALESCE(
+                (
+                    SELECT pg_catalog.json_agg(pg_catalog.row_to_json(q))
+                    FROM public.list_shared_clarifications() AS q
+                ),
+                '[]'::json
+            ),
+            'reviews', COALESCE(
+                (
+                    SELECT pg_catalog.json_agg(pg_catalog.row_to_json(r))
+                    FROM public.list_shared_brief_reviews() AS r
+                ),
+                '[]'::json
+            ),
+            'comments', COALESCE(
+                (
+                    SELECT pg_catalog.json_agg(pg_catalog.row_to_json(cm))
+                    FROM public.list_shared_comments() AS cm
+                ),
+                '[]'::json
+            ),
+            'clarification_requests', COALESCE(
+                (
+                    SELECT pg_catalog.json_agg(pg_catalog.row_to_json(cr))
+                    FROM public.list_shared_clarification_requests() AS cr
+                ),
+                '[]'::json
+            )
+        )
+        """.strip()
+        if connection is not None:
+            raw = await connection.fetchval(query)
+        else:
+            async with share_transaction(share_token_hash, pool=self._pool) as conn:
+                raw = await conn.fetchval(query)
+        bundle = decode_jsonb(raw, expected_type=dict)
+        ctx_raw = bundle.get("context")
+        if not isinstance(ctx_raw, dict):
+            return None
+        ctx = _row_to_shared_context(ctx_raw)
+        brief_raw = bundle.get("brief")
+        return {
+            "context": ctx,
+            "brief": _row_to_shared_brief(brief_raw) if isinstance(brief_raw, dict) else None,
+            "clarifications": (
+                [_row_to_shared_clarification(item) for item in (bundle.get("clarifications") or [])]
+                if ctx.allow_clarifications
+                else []
+            ),
+            "reviews": [_row_to_shared_review(item) for item in (bundle.get("reviews") or [])],
+            "comments": [_row_to_shared_comment(item) for item in (bundle.get("comments") or [])],
+            "clarification_requests": (
+                [
+                    _row_to_shared_clarification_request(item)
+                    for item in (bundle.get("clarification_requests") or [])
+                ]
+                if ctx.allow_clarifications
+                else []
+            ),
+        }

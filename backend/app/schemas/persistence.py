@@ -14,6 +14,9 @@ from app.repositories.models import (
     ApprovalStatus,
     BriefSourceType,
     ClarificationRecord,
+    ClientClarificationRequestRecord,
+    ClientClarificationStatus,
+    CommentAuthorRole,
     DeliverableRecord,
     DocumentExtractionStatus,
     DocumentFormat,
@@ -21,6 +24,7 @@ from app.repositories.models import (
     ProjectBriefRecord,
     ProjectBriefReviewRecord,
     ProjectBriefVersionRecord,
+    ProjectCommentRecord,
     ProjectDocumentRecord,
     ProjectRecord,
     ProjectShareLinkRecord,
@@ -30,6 +34,8 @@ from app.repositories.models import (
     ShareLinkStatus,
     SharedBriefRecord,
     SharedClarificationRecord,
+    SharedClarificationRequestRecord,
+    SharedCommentRecord,
     SharedProjectContextRecord,
     SharedReviewRecord,
 )
@@ -614,6 +620,21 @@ OptionalReviewFeedbackStr = Annotated[
 SharedClarificationAnswerStr = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
 ]
+CommentBodyStr = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
+]
+OptionalOwnerNameStr = Annotated[
+    str | None, StringConstraints(max_length=120), AfterValidator(_blank_to_none)
+]
+ClarificationRequestQuestionStr = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+]
+OptionalClarificationContextStr = Annotated[
+    str | None, StringConstraints(max_length=2000), AfterValidator(_blank_to_none)
+]
+OptionalOwnerResponseStr = Annotated[
+    str | None, StringConstraints(max_length=4000), AfterValidator(_blank_to_none)
+]
 
 
 class ShareLinkCreateRequest(BaseModel):
@@ -823,6 +844,74 @@ class SharedReviewItem(BaseModel):
         )
 
 
+class SharedCommentItem(BaseModel):
+    """Sanitized share-link comment item without internal IDs or owner metadata."""
+
+    id: UUID
+    parent_comment_id: UUID | None = None
+    author_role: CommentAuthorRole
+    author_name: str
+    body: str
+    created_at: datetime
+
+    @classmethod
+    def from_record(cls, record: SharedCommentRecord) -> SharedCommentItem:
+        return cls(
+            id=record.id,
+            parent_comment_id=record.parent_comment_id,
+            author_role=record.author_role,
+            author_name=record.author_name,
+            body=record.body,
+            created_at=record.created_at,
+        )
+
+
+class SharedCommentListResponse(BaseModel):
+    """Chronological share-link conversation list."""
+
+    items: list[SharedCommentItem] = Field(default_factory=list)
+    total: int = Field(ge=0)
+
+
+class SharedClarificationRequestItem(BaseModel):
+    """Client-visible clarification request submitted on the presenting share link."""
+
+    id: UUID
+    requester_name: str
+    question: str
+    context_note: str | None = None
+    status: ClientClarificationStatus
+    owner_response: str | None = None
+    responded_at: datetime | None = None
+    resolved_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_record(
+        cls, record: SharedClarificationRequestRecord
+    ) -> SharedClarificationRequestItem:
+        return cls(
+            id=record.id,
+            requester_name=record.requester_name,
+            question=record.question,
+            context_note=record.context_note,
+            status=record.status,
+            owner_response=record.owner_response,
+            responded_at=record.responded_at,
+            resolved_at=record.resolved_at,
+            created_at=record.created_at,
+            updated_at=record.updated_at,
+        )
+
+
+class SharedClarificationRequestListResponse(BaseModel):
+    """Share-link scoped list of client-initiated clarification requests."""
+
+    allow_clarifications: bool
+    items: list[SharedClarificationRequestItem] = Field(default_factory=list)
+
+
 class SharedReviewWorkspaceResponse(BaseModel):
     """Public client review payload — strictly omits project_id, original_text, project_context, and reviewer_email."""
 
@@ -833,6 +922,10 @@ class SharedReviewWorkspaceResponse(BaseModel):
     brief: SharedBriefResponse | None = None
     clarifications: list[SharedClarificationItem] = Field(default_factory=list)
     reviews: list[SharedReviewItem] = Field(default_factory=list)
+    comments: list[SharedCommentItem] = Field(default_factory=list)
+    clarification_requests: list[SharedClarificationRequestItem] = Field(
+        default_factory=list
+    )
 
 
 class SharedReviewApprovalRequest(BaseModel):
@@ -856,3 +949,148 @@ class SharedReviewSubmissionResponse(BaseModel):
 
     approval_status: ApprovalStatus
     review: SharedReviewItem
+
+
+class OwnerCommentCreateRequest(BaseModel):
+    """Owner request payload to post a reply or message in a share-link thread."""
+
+    share_link_id: UUID | None = None
+    parent_comment_id: UUID | None = None
+    author_name: OptionalOwnerNameStr = None
+    body: CommentBodyStr
+
+    @model_validator(mode="after")
+    def validate_thread_target(self) -> OwnerCommentCreateRequest:
+        if self.share_link_id is None and self.parent_comment_id is None:
+            raise ValueError("Specify share_link_id or parent_comment_id to target a conversation thread.")
+        return self
+
+
+class OwnerCommentItem(BaseModel):
+    """Owner-visible comment entry scoped to a project and share link."""
+
+    id: UUID
+    project_id: UUID
+    share_link_id: UUID
+    share_link_label: str | None = None
+    parent_comment_id: UUID | None = None
+    author_role: CommentAuthorRole
+    author_name: str
+    body: str
+    owner_read_at: datetime | None = None
+    created_at: datetime
+
+    @classmethod
+    def from_record(cls, record: ProjectCommentRecord) -> OwnerCommentItem:
+        return cls(
+            id=record.id,
+            project_id=record.project_id,
+            share_link_id=record.share_link_id,
+            share_link_label=record.share_link_label,
+            parent_comment_id=record.parent_comment_id,
+            author_role=record.author_role,
+            author_name=record.author_name,
+            body=record.body,
+            owner_read_at=record.owner_read_at,
+            created_at=record.created_at,
+        )
+
+
+class OwnerCommentListResponse(BaseModel):
+    """Chronological owner view of client/owner comments plus unread client count."""
+
+    items: list[OwnerCommentItem] = Field(default_factory=list)
+    total: int = Field(ge=0)
+    unread_client_count: int = Field(ge=0)
+
+
+class OwnerCommentMarkReadRequest(BaseModel):
+    """Optional share_link_id filter when marking client comments as read."""
+
+    share_link_id: UUID | None = None
+
+
+class OwnerCommentMarkReadResponse(BaseModel):
+    """Number of unread client comments marked as read."""
+
+    marked_count: int = Field(ge=0)
+    unread_client_count: int = Field(ge=0)
+
+
+class SharedCommentCreateRequest(BaseModel):
+    """Public client payload to post a new comment or reply on a share link."""
+
+    author_name: ReviewerNameStr
+    body: CommentBodyStr
+    parent_comment_id: UUID | None = None
+
+
+class OwnerClarificationRequestItem(BaseModel):
+    """Owner-visible client-initiated clarification request."""
+
+    id: UUID
+    project_id: UUID
+    share_link_id: UUID
+    share_link_label: str | None = None
+    requester_name: str
+    question: str
+    context_note: str | None = None
+    status: ClientClarificationStatus
+    owner_response: str | None = None
+    responded_at: datetime | None = None
+    resolved_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_record(
+        cls, record: ClientClarificationRequestRecord
+    ) -> OwnerClarificationRequestItem:
+        return cls(
+            id=record.id,
+            project_id=record.project_id,
+            share_link_id=record.share_link_id,
+            share_link_label=record.share_link_label,
+            requester_name=record.requester_name,
+            question=record.question,
+            context_note=record.context_note,
+            status=record.status,
+            owner_response=record.owner_response,
+            responded_at=record.responded_at,
+            resolved_at=record.resolved_at,
+            created_at=record.created_at,
+            updated_at=record.updated_at,
+        )
+
+
+class OwnerClarificationRequestListResponse(BaseModel):
+    """Owner list of client-initiated clarification requests with status breakdown."""
+
+    items: list[OwnerClarificationRequestItem] = Field(default_factory=list)
+    total: int = Field(ge=0)
+    open_count: int = Field(ge=0)
+    answered_count: int = Field(ge=0)
+    resolved_count: int = Field(ge=0)
+
+
+class OwnerClarificationRequestUpdateRequest(BaseModel):
+    """Owner payload to answer, resolve, or reopen a client clarification request."""
+
+    status: ClientClarificationStatus | None = None
+    owner_response: OptionalOwnerResponseStr = None
+
+    @model_validator(mode="after")
+    def validate_update_fields(self) -> OwnerClarificationRequestUpdateRequest:
+        if self.status is None and self.owner_response is None:
+            raise ValueError("Provide a response or status update.")
+        if self.status == "ANSWERED" and self.owner_response is None:
+            raise ValueError("An owner response is required when marking status as ANSWERED.")
+        return self
+
+
+class SharedClarificationRequestCreateRequest(BaseModel):
+    """Public client payload to raise a new clarification request."""
+
+    requester_name: ReviewerNameStr
+    question: ClarificationRequestQuestionStr
+    context_note: OptionalClarificationContextStr = None

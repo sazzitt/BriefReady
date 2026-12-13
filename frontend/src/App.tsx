@@ -1,22 +1,60 @@
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { EmptyWorkspaceState } from '@/components/shared/EmptyWorkspaceState'
 import { JudgeDemoBanner } from '@/components/shared/JudgeDemoBanner'
 import { WorkspaceNotice } from '@/components/shared/WorkspaceNotice'
-import { ClarificationQuestionsView } from '@/features/clarification-questions/ClarificationQuestionsView'
-import { ProjectClientReviewSection } from '@/features/client-review/ProjectClientReviewSection'
-import { DeliverablesChecklistView } from '@/features/deliverables-checklist/DeliverablesChecklistView'
-import { DocumentContentModal } from '@/features/documents/DocumentContentModal'
-import { BriefVersionHistoryPanel } from '@/features/project-brief/BriefVersionHistoryPanel'
-import { ProjectBriefView } from '@/features/project-brief/ProjectBriefView'
 import { RequestInputView } from '@/features/request-input/RequestInputView'
-import { ResultsDashboardView } from '@/features/results-dashboard/ResultsDashboardView'
 import { useAuth } from '@/hooks/useAuth'
 import { useBriefVersionHistory } from '@/hooks/useBriefVersionHistory'
 import { useProjectClientReview } from '@/hooks/useProjectClientReview'
 import { useProjectDocuments } from '@/hooks/useProjectDocuments'
 import { useProjectWorkspace } from '@/hooks/useProjectWorkspace'
 import { AppLayout } from '@/layouts/AppLayout'
+
+const ResultsDashboardView = lazy(() =>
+  import('@/features/results-dashboard/ResultsDashboardView').then((mod) => ({
+    default: mod.ResultsDashboardView,
+  })),
+)
+const ProjectBriefView = lazy(() =>
+  import('@/features/project-brief/ProjectBriefView').then((mod) => ({
+    default: mod.ProjectBriefView,
+  })),
+)
+const ProjectClientReviewSection = lazy(() =>
+  import('@/features/client-review/ProjectClientReviewSection').then((mod) => ({
+    default: mod.ProjectClientReviewSection,
+  })),
+)
+const DeliverablesChecklistView = lazy(() =>
+  import('@/features/deliverables-checklist/DeliverablesChecklistView').then((mod) => ({
+    default: mod.DeliverablesChecklistView,
+  })),
+)
+const ClarificationQuestionsView = lazy(() =>
+  import('@/features/clarification-questions/ClarificationQuestionsView').then((mod) => ({
+    default: mod.ClarificationQuestionsView,
+  })),
+)
+const BriefVersionHistoryPanel = lazy(() =>
+  import('@/features/project-brief/BriefVersionHistoryPanel').then((mod) => ({
+    default: mod.BriefVersionHistoryPanel,
+  })),
+)
+const DocumentContentModal = lazy(() =>
+  import('@/features/documents/DocumentContentModal').then((mod) => ({
+    default: mod.DocumentContentModal,
+  })),
+)
+
+function SectionLoadingFallback({ label = 'Loading view...' }: { label?: string }) {
+  return (
+    <section className="flex items-center justify-center gap-3 rounded-[14px] border border-outline bg-ivory p-10 text-[14px] text-ink-muted">
+      <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />
+      <span>{label}</span>
+    </section>
+  )
+}
 
 export function App() {
   const { status: authStatus, isDemoSession, error: authError, clearError: clearAuthError } = useAuth()
@@ -77,6 +115,8 @@ export function App() {
   const clientReview = useProjectClientReview({
     projectId: activeProjectId,
     hasBrief: Boolean(activeWorkspace?.current_brief),
+    isActive:
+      activeSection === 'project-brief' || activeSection === 'clarification-questions',
     initialApprovalStatus: activeWorkspace?.project.approval_status ?? 'NONE',
     onApprovalStatusChange: applyProjectApprovalStatus,
   })
@@ -215,28 +255,39 @@ export function App() {
               void projectDocs.openDocumentViewer(docId, targetPage ?? null)
             }}
             reviewSection={
-              <ProjectClientReviewSection
-                approvalStatus={clientReview.approvalStatus}
-                shareLinks={clientReview.shareLinks}
-                reviews={clientReview.reviews}
-                totalReviews={clientReview.totalReviews}
-                hasMoreReviews={clientReview.hasMoreReviews}
-                isLoading={clientReview.isLoading}
-                isCreating={clientReview.isCreating}
-                isLoadingMoreReviews={clientReview.isLoadingMoreReviews}
-                mutatingLinkIds={clientReview.mutatingLinkIds}
-                loadError={clientReview.loadError}
-                actionError={clientReview.actionError}
-                actionNotice={clientReview.actionNotice}
-                newlyCreatedInvite={clientReview.newlyCreatedInvite}
-                onRefresh={clientReview.refresh}
-                onCreateShareLink={clientReview.createShareLink}
-                onRefreshLinkStatus={clientReview.refreshShareLinkStatus}
-                onRevokeLink={clientReview.revokeShareLink}
-                onLoadMoreReviews={clientReview.loadMoreReviews}
-                onDismissInvite={clientReview.dismissNewlyCreatedInvite}
-                onClearFeedback={clientReview.clearFeedback}
-              />
+              <Suspense fallback={<SectionLoadingFallback label="Loading client collaboration..." />}>
+                <ProjectClientReviewSection
+                  approvalStatus={clientReview.approvalStatus}
+                  shareLinks={clientReview.shareLinks}
+                  reviews={clientReview.reviews}
+                  comments={clientReview.comments}
+                  unreadClientCommentCount={clientReview.unreadClientCommentCount}
+                  clarificationRequests={clientReview.clarificationRequests}
+                  totalReviews={clientReview.totalReviews}
+                  hasMoreReviews={clientReview.hasMoreReviews}
+                  isLoading={clientReview.isLoading}
+                  isCreating={clientReview.isCreating}
+                  isPostingComment={clientReview.isPostingComment}
+                  isLoadingMoreReviews={clientReview.isLoadingMoreReviews}
+                  mutatingLinkIds={clientReview.mutatingLinkIds}
+                  loadError={clientReview.loadError}
+                  actionError={clientReview.actionError}
+                  actionNotice={clientReview.actionNotice}
+                  newlyCreatedInvite={clientReview.newlyCreatedInvite}
+                  onRefresh={clientReview.refresh}
+                  onCreateShareLink={clientReview.createShareLink}
+                  onRefreshLinkStatus={clientReview.refreshShareLinkStatus}
+                  onRevokeLink={clientReview.revokeShareLink}
+                  onLoadMoreReviews={clientReview.loadMoreReviews}
+                  onCreateOwnerComment={clientReview.createOwnerComment}
+                  onMarkCommentsRead={clientReview.markCommentsRead}
+                  onNavigateToClarifications={() =>
+                    setActiveSection('clarification-questions')
+                  }
+                  onDismissInvite={clientReview.dismissNewlyCreatedInvite}
+                  onClearFeedback={clientReview.clearFeedback}
+                />
+              </Suspense>
             }
           />
         ) : (
@@ -261,10 +312,13 @@ export function App() {
         return (
           <ClarificationQuestionsView
             questions={activeWorkspace.clarifications}
+            clientRequests={clientReview.clarificationRequests}
             projectTitle={activeWorkspace.project.title}
             mutatingIds={mutatingIds}
+            mutatingClientRequestIds={clientReview.mutatingClarificationRequestIds}
             isRegeneratingBrief={isRegeneratingBrief}
             onSaveAnswer={answerClarificationItem}
+            onUpdateClientRequest={clientReview.updateClarificationRequest}
             onRegenerateBrief={regenerateBriefFromClarifications}
           />
         )
@@ -329,84 +383,94 @@ export function App() {
             />
           ) : null}
 
-          {renderActiveSection()}
+          <Suspense fallback={<SectionLoadingFallback />}>
+            {renderActiveSection()}
+          </Suspense>
         </div>
       </AppLayout>
 
-      <BriefVersionHistoryPanel
-        isOpen={isVersionHistoryOpen && Boolean(activeWorkspace?.current_brief)}
-        projectTitle={activeWorkspace?.project.title ?? 'Project Brief'}
-        mode={versionHistory.mode}
-        onModeChange={versionHistory.setMode}
-        onClose={() => setOpenHistoryProjectId(null)}
-        versions={versionHistory.versions}
-        totalVersions={versionHistory.totalVersions}
-        hasMoreVersions={versionHistory.hasMoreVersions}
-        currentVersionNumber={versionHistory.currentVersionNumber}
-        isLoadingList={versionHistory.isLoadingList}
-        isLoadingMore={versionHistory.isLoadingMore}
-        listError={versionHistory.listError}
-        selectedVersionNumber={versionHistory.selectedVersionNumber}
-        selectedDetail={versionHistory.selectedDetail}
-        isLoadingDetail={versionHistory.isLoadingDetail}
-        detailError={versionHistory.detailError}
-        compareFromVersion={versionHistory.compareFromVersion}
-        compareToVersion={versionHistory.compareToVersion}
-        comparison={versionHistory.comparison}
-        isLoadingComparison={versionHistory.isLoadingComparison}
-        compareError={versionHistory.compareError}
-        isRestoring={versionHistory.isRestoring}
-        restoreError={versionHistory.restoreError}
-        restoreNotice={versionHistory.restoreNotice}
-        onSelectVersion={versionHistory.selectVersion}
-        onLoadMore={versionHistory.loadMoreVersions}
-        onRetryList={() => versionHistory.reloadVersions()}
-        onRetryDetail={() => {
-          if (versionHistory.selectedVersionNumber !== null) {
-            versionHistory.selectVersion(versionHistory.selectedVersionNumber)
-          }
-        }}
-        onCompareWithCurrent={versionHistory.openCompareForVersion}
-        onChangeCompareFrom={versionHistory.setCompareFromVersion}
-        onChangeCompareTo={versionHistory.setCompareToVersion}
-        onRetryComparison={() => {
-          if (
-            versionHistory.compareFromVersion !== null &&
-            versionHistory.compareToVersion !== null
-          ) {
-            void versionHistory.reloadComparison(
-              versionHistory.compareFromVersion,
-              versionHistory.compareToVersion,
-            )
-          }
-        }}
-        onRestoreVersion={versionHistory.restoreVersion}
-        onClearRestoreFeedback={versionHistory.clearRestoreFeedback}
-      />
+      {isVersionHistoryOpen && Boolean(activeWorkspace?.current_brief) ? (
+        <Suspense fallback={null}>
+          <BriefVersionHistoryPanel
+            isOpen={true}
+            projectTitle={activeWorkspace?.project.title ?? 'Project Brief'}
+            mode={versionHistory.mode}
+            onModeChange={versionHistory.setMode}
+            onClose={() => setOpenHistoryProjectId(null)}
+            versions={versionHistory.versions}
+            totalVersions={versionHistory.totalVersions}
+            hasMoreVersions={versionHistory.hasMoreVersions}
+            currentVersionNumber={versionHistory.currentVersionNumber}
+            isLoadingList={versionHistory.isLoadingList}
+            isLoadingMore={versionHistory.isLoadingMore}
+            listError={versionHistory.listError}
+            selectedVersionNumber={versionHistory.selectedVersionNumber}
+            selectedDetail={versionHistory.selectedDetail}
+            isLoadingDetail={versionHistory.isLoadingDetail}
+            detailError={versionHistory.detailError}
+            compareFromVersion={versionHistory.compareFromVersion}
+            compareToVersion={versionHistory.compareToVersion}
+            comparison={versionHistory.comparison}
+            isLoadingComparison={versionHistory.isLoadingComparison}
+            compareError={versionHistory.compareError}
+            isRestoring={versionHistory.isRestoring}
+            restoreError={versionHistory.restoreError}
+            restoreNotice={versionHistory.restoreNotice}
+            onSelectVersion={versionHistory.selectVersion}
+            onLoadMore={versionHistory.loadMoreVersions}
+            onRetryList={() => versionHistory.reloadVersions()}
+            onRetryDetail={() => {
+              if (versionHistory.selectedVersionNumber !== null) {
+                versionHistory.selectVersion(versionHistory.selectedVersionNumber)
+              }
+            }}
+            onCompareWithCurrent={versionHistory.openCompareForVersion}
+            onChangeCompareFrom={versionHistory.setCompareFromVersion}
+            onChangeCompareTo={versionHistory.setCompareToVersion}
+            onRetryComparison={() => {
+              if (
+                versionHistory.compareFromVersion !== null &&
+                versionHistory.compareToVersion !== null
+              ) {
+                void versionHistory.reloadComparison(
+                  versionHistory.compareFromVersion,
+                  versionHistory.compareToVersion,
+                )
+              }
+            }}
+            onRestoreVersion={versionHistory.restoreVersion}
+            onClearRestoreFeedback={versionHistory.clearRestoreFeedback}
+          />
+        </Suspense>
+      ) : null}
 
-      <DocumentContentModal
-        key={`${projectDocs.viewerState.documentId ?? 'none'}-${projectDocs.viewerState.targetPage ?? 'all'}`}
-        isOpen={projectDocs.viewerState.isOpen && Boolean(activeWorkspace)}
-        content={projectDocs.viewerState.content}
-        targetPage={projectDocs.viewerState.targetPage}
-        isLoading={projectDocs.viewerState.isLoading}
-        error={projectDocs.viewerState.error}
-        isMutating={
-          projectDocs.viewerState.documentId
-            ? projectDocs.mutatingDocIds.has(projectDocs.viewerState.documentId)
-            : false
-        }
-        onClose={projectDocs.closeDocumentViewer}
-        onRetryLoad={() => {
-          if (projectDocs.viewerState.documentId) {
-            void projectDocs.openDocumentViewer(
-              projectDocs.viewerState.documentId,
-              projectDocs.viewerState.targetPage,
-            )
-          }
-        }}
-        onReprocess={projectDocs.reprocessDocument}
-      />
+      {projectDocs.viewerState.isOpen && Boolean(activeWorkspace) ? (
+        <Suspense fallback={null}>
+          <DocumentContentModal
+            key={`${projectDocs.viewerState.documentId ?? 'none'}-${projectDocs.viewerState.targetPage ?? 'all'}`}
+            isOpen={true}
+            content={projectDocs.viewerState.content}
+            targetPage={projectDocs.viewerState.targetPage}
+            isLoading={projectDocs.viewerState.isLoading}
+            error={projectDocs.viewerState.error}
+            isMutating={
+              projectDocs.viewerState.documentId
+                ? projectDocs.mutatingDocIds.has(projectDocs.viewerState.documentId)
+                : false
+            }
+            onClose={projectDocs.closeDocumentViewer}
+            onRetryLoad={() => {
+              if (projectDocs.viewerState.documentId) {
+                void projectDocs.openDocumentViewer(
+                  projectDocs.viewerState.documentId,
+                  projectDocs.viewerState.targetPage,
+                )
+              }
+            }}
+            onReprocess={projectDocs.reprocessDocument}
+          />
+        </Suspense>
+      ) : null}
     </>
   )
 }

@@ -56,12 +56,16 @@ from app.repositories import (
     UserRecord,
 )
 from app.repositories.models import (
+    ClientClarificationRequestRecord,
     ProjectBriefRecord,
     ProjectBriefReviewRecord,
+    ProjectCommentRecord,
     ProjectRecord,
     ProjectShareLinkRecord,
     SharedBriefRecord,
     SharedClarificationRecord,
+    SharedClarificationRequestRecord,
+    SharedCommentRecord,
     SharedProjectContextRecord,
     SharedReviewRecord,
 )
@@ -73,7 +77,11 @@ from app.schemas.output_models import (
     ProjectBrief,
 )
 from app.schemas.persistence import (
+    OwnerClarificationRequestUpdateRequest,
+    OwnerCommentCreateRequest,
     SharedClarificationAnswerRequest,
+    SharedClarificationRequestCreateRequest,
+    SharedCommentCreateRequest,
     SharedReviewApprovalRequest,
     SharedReviewChangesRequest,
     ShareLinkCreateRequest,
@@ -99,6 +107,9 @@ MIGRATIONS_DIR = REPO_ROOT / "supabase" / "migrations"
 VERSION_HISTORY_MIGRATION = MIGRATIONS_DIR / "20261212160000_brief_version_history.sql"
 DOC_INTELLIGENCE_MIGRATION = MIGRATIONS_DIR / "20261212170000_document_intelligence.sql"
 RATE_LIMIT_MIGRATION = MIGRATIONS_DIR / "20261213090000_distributed_rate_limiting.sql"
+CLIENT_COLLAB_MIGRATION = (
+    MIGRATIONS_DIR / "20261213180000_client_collaboration_enhancements.sql"
+)
 
 
 def _now() -> datetime:
@@ -201,6 +212,7 @@ def ephemeral_review_pg_port() -> int:
                         VERSION_HISTORY_MIGRATION,
                         DOC_INTELLIGENCE_MIGRATION,
                         RATE_LIMIT_MIGRATION,
+                        CLIENT_COLLAB_MIGRATION,
                     ):
                         await conn.execute(mig.read_text(encoding="utf-8"))
                 finally:
@@ -315,6 +327,39 @@ class TestShareTokenContextIsolation:
             )
         with pytest.raises(ValidationError):
             SharedClarificationAnswerRequest(answered=True, answer="  ")
+
+    def test_collaboration_payload_schemas_enforce_strict_validation(self) -> None:
+        valid_comment = SharedCommentCreateRequest(
+            author_name="  Claire  ", body="  Need clearer SLAs.  "
+        )
+        assert valid_comment.author_name == "Claire"
+        assert valid_comment.body == "Need clearer SLAs."
+
+        with pytest.raises(ValidationError):
+            SharedCommentCreateRequest(author_name="Claire", body="   ")
+        with pytest.raises(ValidationError):
+            SharedCommentCreateRequest(author_name="Claire", body="x" * 4001)
+
+        with pytest.raises(ValidationError):
+            OwnerCommentCreateRequest(body="Missing target")
+
+        with pytest.raises(ValidationError):
+            SharedClarificationRequestCreateRequest(
+                requester_name="Claire", question="  "
+            )
+        with pytest.raises(ValidationError):
+            SharedClarificationRequestCreateRequest(
+                requester_name="Claire", question="?" * 2001
+            )
+
+        with pytest.raises(ValidationError):
+            OwnerClarificationRequestUpdateRequest()
+        with pytest.raises(ValidationError):
+            OwnerClarificationRequestUpdateRequest(status="ANSWERED", owner_response="   ")
+        valid_upd = OwnerClarificationRequestUpdateRequest(
+            status="ANSWERED", owner_response="  Target uptime is 99.9%.  "
+        )
+        assert valid_upd.owner_response == "Target uptime is 99.9%."
 
 
 class TestClientReviewAPI:
@@ -602,6 +647,12 @@ class TestClientReviewAPI:
                     feedback=rev.feedback,
                     created_at=rev.created_at,
                 )
+
+            async def list_shared_comments(self, token_hash: str, *, connection=None):
+                return []
+
+            async def list_shared_clarification_requests(self, token_hash: str, *, connection=None):
+                return []
 
         @asynccontextmanager
         async def _noop_tx(*args, **kwargs):
@@ -1369,6 +1420,463 @@ class TestClientReviewPostgresIntegration:
                         )
                         assert http_ws.status_code == 200
                         assert http_ws.json()["project_title"] == "Alice Portal Redesign"
+                finally:
+                    app.dependency_overrides.clear()
+            finally:
+                await pg_pool.close()
+
+        asyncio.run(_run())
+
+    def test_postgresql_comment_threads_and_client_clarification_requests_end_to_end(
+        self,
+        ephemeral_review_pg_port: int,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # Static security hygiene check on collaboration migration
+        mig_sql = CLIENT_COLLAB_MIGRATION.read_text(encoding="utf-8")
+        assert "SECURITY DEFINER" in mig_sql
+        assert "SET search_path = ''" in mig_sql
+        assert "REVOKE ALL ON TABLE public.project_comments FROM PUBLIC, anon, authenticated;" in mig_sql
+        assert "REVOKE ALL ON TABLE public.client_clarification_requests FROM PUBLIC, anon, authenticated;" in mig_sql
+        assert "FOR ROLE supabase_admin" not in mig_sql
+
+        async def _run() -> None:
+            pg_pool = await asyncpg.create_pool(
+                host="127.0.0.1",
+                port=ephemeral_review_pg_port,
+                user="postgres",
+                database="postgres",
+                min_size=1,
+                max_size=5,
+            )
+            monkeypatch.setattr(db_pool_module, "_db_pool", pg_pool)
+            try:
+                uid_alice = uuid4()
+                uid_bob = uuid4()
+                alice = DbActor.authenticated(uid_alice)
+                bob = DbActor.authenticated(uid_bob)
+
+                async with pg_pool.acquire() as admin_conn:
+                    await admin_conn.execute(
+                        "INSERT INTO auth.users (id, email, raw_user_meta_data) "
+                        "VALUES ($1, $2, $3::jsonb), ($4, $5, $6::jsonb)",
+                        uid_alice,
+                        "alice-collab@example.com",
+                        '{"full_name": "Alice Owner"}',
+                        uid_bob,
+                        "bob-collab@example.com",
+                        '{"full_name": "Bob Other"}',
+                    )
+
+                projects_repo = ProjectsRepository(pool=pg_pool)
+                briefs_repo = BriefsRepository(pool=pg_pool)
+                review_repo = ClientReviewRepository(pool=pg_pool)
+                runs_repo = AnalysisRunsRepository(pool=pg_pool)
+                clrs_repo = ClarificationsRepository(pool=pg_pool)
+                rate_limiter = PublicReviewRateLimiter(
+                    max_requests=200, window_seconds=60, fail_closed_on_store_error=True
+                )
+
+                p_alice = await projects_repo.create_authenticated(
+                    user_id=uid_alice,
+                    title="Collaboration Portal Project",
+                    original_text="PRIVATE_ORIGINAL_REQUEST_SECRET",
+                    project_context="PRIVATE_INTERNAL_CONTEXT_SECRET",
+                )
+                p_bob = await projects_repo.create_authenticated(
+                    user_id=uid_bob,
+                    title="Bob Isolated Project",
+                    original_text="BOB_SECRET_TEXT",
+                    project_context="BOB_SECRET_CTX",
+                )
+                run_alice = await runs_repo.create_run(
+                    alice,
+                    project_id=p_alice.id,
+                    model_name="gemini-2.5-flash",
+                    analysis=AnalysisResponse(
+                        original_request="alice",
+                        requirements=[],
+                        total_requirements=0,
+                        confirmed_count=0,
+                        unclear_count=0,
+                        missing_count=0,
+                    ),
+                )
+                clr_alice = (
+                    await clrs_repo.create_batch(
+                        alice,
+                        project_id=p_alice.id,
+                        analysis_run_id=run_alice.id,
+                        questions=[
+                            ClarificationQuestion(
+                                id="Q-01",
+                                question="Confirm SSO requirement?",
+                                priority=ClarificationPriority.HIGH,
+                                reason="Security baseline",
+                            )
+                        ],
+                        requirement_id_by_code={},
+                    )
+                )[0]
+                await briefs_repo.create_version(
+                    alice,
+                    project_id=p_alice.id,
+                    brief=ProjectBrief(
+                        title="Collaboration Portal Brief v1",
+                        summary="Initial structured scope brief.",
+                        objectives=["Enable portal review"],
+                        scope_in=["Review portal"],
+                        scope_out=["Desktop client"],
+                        target_users=["Clients"],
+                        constraints=["TLS 1.3"],
+                        assumptions=["Single tenant"],
+                    ),
+                    analysis_run_id=run_alice.id,
+                    source_type="AI_GENERATED",
+                )
+
+                service = ClientReviewService(
+                    projects_repo=projects_repo,
+                    briefs_repo=briefs_repo,
+                    review_repo=review_repo,
+                    rate_limiter=rate_limiter,
+                )
+
+                # Mint 3 links for Alice:
+                # link1: clarifications allowed
+                # link2: clarifications disabled
+                # link3: clarifications allowed (separate stakeholder for sibling isolation)
+                link1 = await service.create_share_link(
+                    alice,
+                    project_id=p_alice.id,
+                    payload=ShareLinkCreateRequest(label="Client Alpha", allow_clarifications=True),
+                )
+                link2 = await service.create_share_link(
+                    alice,
+                    project_id=p_alice.id,
+                    payload=ShareLinkCreateRequest(label="Read-Only Exec", allow_clarifications=False),
+                )
+                link3 = await service.create_share_link(
+                    alice,
+                    project_id=p_alice.id,
+                    payload=ShareLinkCreateRequest(label="Client Beta", allow_clarifications=True),
+                )
+
+                # Under share_transaction, direct SQL on new collaboration tables fails closed
+                h1 = hash_share_token(link1.share_token)
+                async with share_transaction(h1, pool=pg_pool) as sconn:
+                    assert await sconn.fetch("SELECT * FROM public.project_comments") == []
+                    assert (
+                        await sconn.fetch("SELECT * FROM public.client_clarification_requests")
+                        == []
+                    )
+
+                async def _verify_token(token: str) -> VerifiedJWTClaims:
+                    if token == "bob-token":
+                        return VerifiedJWTClaims(
+                            user_id=uid_bob,
+                            email="bob-collab@example.com",
+                            full_name="Bob Other",
+                            role="authenticated",
+                            session_id="sess-bob",
+                        )
+                    return VerifiedJWTClaims(
+                        user_id=uid_alice,
+                        email="alice-collab@example.com",
+                        full_name="Alice Owner",
+                        role="authenticated",
+                        session_id="sess-alice",
+                    )
+
+                async def _sync_user(*, user_id: UUID, email: str, full_name: str | None) -> UserRecord:
+                    return UserRecord(
+                        id=user_id, email=email, full_name=full_name, created_at=_now(), updated_at=_now()
+                    )
+
+                app.dependency_overrides[get_verifier_dependency] = lambda: SimpleNamespace(
+                    verify_token=_verify_token
+                )
+                app.dependency_overrides[get_users_repository] = lambda: SimpleNamespace(
+                    sync_authenticated_user=_sync_user
+                )
+                app.dependency_overrides[get_client_review_service] = lambda: service
+
+                try:
+                    async with httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=app),
+                        base_url="http://testserver",
+                    ) as client:
+                        # 1. Client posts a comment on link1
+                        c1_resp = await client.post(
+                            "/api/v1/shared-review/comments",
+                            headers={"X-Share-Token": link1.share_token},
+                            json={"author_name": "Claire", "body": "Can we phase analytics into v2?"},
+                        )
+                        assert c1_resp.status_code == 201
+                        c1 = c1_resp.json()
+                        assert c1["author_role"] == "CLIENT"
+                        assert c1["author_name"] == "Claire"
+                        assert "project_id" not in c1
+                        assert "share_link_id" not in c1
+
+                        # 2. Owner sees client comment with unread_client_count == 1
+                        owner_comments_1 = await client.get(
+                            f"/api/v1/projects/{p_alice.id}/comments",
+                            headers={"Authorization": "Bearer alice-token"},
+                        )
+                        assert owner_comments_1.status_code == 200
+                        oc_data_1 = owner_comments_1.json()
+                        assert oc_data_1["unread_client_count"] == 1
+                        assert len(oc_data_1["items"]) == 1
+                        assert oc_data_1["items"][0]["share_link_id"] == str(link1.share_link.id)
+                        assert oc_data_1["items"][0]["owner_read_at"] is None
+
+                        # 3. Owner replies to Claire's comment; client and owner see same chronological thread
+                        reply_resp = await client.post(
+                            f"/api/v1/projects/{p_alice.id}/comments",
+                            headers={"Authorization": "Bearer alice-token"},
+                            json={
+                                "parent_comment_id": c1["id"],
+                                "body": "Agreed, analytics moved to Phase 2 scope.",
+                            },
+                        )
+                        assert reply_resp.status_code == 201
+                        reply = reply_resp.json()
+                        assert reply["author_role"] == "OWNER"
+                        assert reply["author_name"] == "Alice Owner"
+                        assert reply["parent_comment_id"] == c1["id"]
+
+                        # Mark client comments read
+                        mark_resp = await client.post(
+                            f"/api/v1/projects/{p_alice.id}/comments/mark-read",
+                            headers={"Authorization": "Bearer alice-token"},
+                            json={"share_link_id": str(link1.share_link.id)},
+                        )
+                        assert mark_resp.status_code == 200
+                        assert mark_resp.json()["marked_count"] == 1
+                        assert mark_resp.json()["unread_client_count"] == 0
+
+                        shared_comments_1 = await client.get(
+                            "/api/v1/shared-review/comments",
+                            headers={"X-Share-Token": link1.share_token},
+                        )
+                        assert shared_comments_1.status_code == 200
+                        thread = shared_comments_1.json()["items"]
+                        assert [m["body"] for m in thread] == [
+                            "Can we phase analytics into v2?",
+                            "Agreed, analytics moved to Phase 2 scope.",
+                        ]
+                        assert [m["author_role"] for m in thread] == ["CLIENT", "OWNER"]
+                        assert "PRIVATE_" not in shared_comments_1.text
+
+                        # 4. Sibling link isolation & cross-project isolation for comments
+                        sibling_comments = await client.get(
+                            "/api/v1/shared-review/comments",
+                            headers={"X-Share-Token": link2.share_token},
+                        )
+                        assert sibling_comments.status_code == 200
+                        assert sibling_comments.json()["items"] == []
+
+                        cross_link_reply = await client.post(
+                            "/api/v1/shared-review/comments",
+                            headers={"X-Share-Token": link2.share_token},
+                            json={
+                                "author_name": "Exec",
+                                "body": "Trying to hijack parent from link 1",
+                                "parent_comment_id": c1["id"],
+                            },
+                        )
+                        assert cross_link_reply.status_code == 404
+
+                        bob_comments = await client.get(
+                            f"/api/v1/projects/{p_alice.id}/comments",
+                            headers={"Authorization": "Bearer bob-token"},
+                        )
+                        assert bob_comments.status_code == 404
+                        bob_reply = await client.post(
+                            f"/api/v1/projects/{p_bob.id}/comments",
+                            headers={"Authorization": "Bearer bob-token"},
+                            json={"parent_comment_id": c1["id"], "body": "Cross project attack"},
+                        )
+                        assert bob_reply.status_code == 404
+
+                        # 5. Client-initiated clarification request flow & disabled link enforcement
+                        creq_create = await client.post(
+                            "/api/v1/shared-review/clarification-requests",
+                            headers={"X-Share-Token": link1.share_token},
+                            json={
+                                "requester_name": "Claire",
+                                "question": "Does the client portal support CSV export of audit logs?",
+                                "context_note": "Scope In · Reporting",
+                            },
+                        )
+                        assert creq_create.status_code == 201
+                        creq = creq_create.json()
+                        assert creq["status"] == "OPEN"
+                        assert creq["owner_response"] is None
+
+                        # Disabled clarifications link2 rejects creation with 403 and returns empty list
+                        disabled_create = await client.post(
+                            "/api/v1/shared-review/clarification-requests",
+                            headers={"X-Share-Token": link2.share_token},
+                            json={"requester_name": "Exec", "question": "Should be blocked"},
+                        )
+                        assert disabled_create.status_code == 403
+                        disabled_list = await client.get(
+                            "/api/v1/shared-review/clarification-requests",
+                            headers={"X-Share-Token": link2.share_token},
+                        )
+                        assert disabled_list.status_code == 200
+                        assert disabled_list.json()["allow_clarifications"] is False
+                        assert disabled_list.json()["items"] == []
+
+                        # Defense-in-depth: direct PostgreSQL RPC rejects link2 too
+                        with pytest.raises(asyncpg.RaiseError, match="CLARIFICATIONS_DISABLED"):
+                            async with share_transaction(
+                                hash_share_token(link2.share_token), pool=pg_pool
+                            ) as dis_conn:
+                                await dis_conn.fetch(
+                                    "SELECT * FROM public.create_shared_clarification_request('Exec', 'Blocked RPC', NULL)"
+                                )
+
+                        # Sibling active link3 does NOT see link1's clarification request
+                        link3_reqs = await client.get(
+                            "/api/v1/shared-review/clarification-requests",
+                            headers={"X-Share-Token": link3.share_token},
+                        )
+                        assert link3_reqs.status_code == 200
+                        assert link3_reqs.json()["items"] == []
+
+                        # Owner views clarification request, answers it -> client sees ANSWERED -> owner resolves -> client sees RESOLVED
+                        owner_reqs = await client.get(
+                            f"/api/v1/projects/{p_alice.id}/clarification-requests",
+                            headers={"Authorization": "Bearer alice-token"},
+                        )
+                        assert owner_reqs.status_code == 200
+                        assert owner_reqs.json()["open_count"] == 1
+                        assert owner_reqs.json()["items"][0]["id"] == creq["id"]
+
+                        # Bob cannot view or mutate Alice's clarification requests
+                        bob_req_upd = await client.patch(
+                            f"/api/v1/projects/{p_alice.id}/clarification-requests/{creq['id']}",
+                            headers={"Authorization": "Bearer bob-token"},
+                            json={"status": "ANSWERED", "owner_response": "Unauthorized"},
+                        )
+                        assert bob_req_upd.status_code == 404
+
+                        owner_answer = await client.patch(
+                            f"/api/v1/projects/{p_alice.id}/clarification-requests/{creq['id']}",
+                            headers={"Authorization": "Bearer alice-token"},
+                            json={
+                                "status": "ANSWERED",
+                                "owner_response": "Yes, CSV and JSON audit exports are included in v1.",
+                            },
+                        )
+                        assert owner_answer.status_code == 200
+                        assert owner_answer.json()["status"] == "ANSWERED"
+
+                        client_sees_ans = await client.get(
+                            "/api/v1/shared-review/clarification-requests",
+                            headers={"X-Share-Token": link1.share_token},
+                        )
+                        assert client_sees_ans.status_code == 200
+                        assert client_sees_ans.json()["items"][0]["status"] == "ANSWERED"
+                        assert (
+                            client_sees_ans.json()["items"][0]["owner_response"]
+                            == "Yes, CSV and JSON audit exports are included in v1."
+                        )
+
+                        owner_resolve = await client.patch(
+                            f"/api/v1/projects/{p_alice.id}/clarification-requests/{creq['id']}",
+                            headers={"Authorization": "Bearer alice-token"},
+                            json={"status": "RESOLVED"},
+                        )
+                        assert owner_resolve.status_code == 200
+                        assert owner_resolve.json()["status"] == "RESOLVED"
+                        assert owner_resolve.json()["resolved_at"] is not None
+
+                        client_sees_resolved = await client.get(
+                            "/api/v1/shared-review/clarification-requests",
+                            headers={"X-Share-Token": link1.share_token},
+                        )
+                        assert client_sees_resolved.json()["items"][0]["status"] == "RESOLVED"
+
+                        # 6. Existing workflows (clarification answer + request changes + approve) remain intact
+                        clr_ans = await client.patch(
+                            f"/api/v1/shared-review/clarifications/{clr_alice.id}",
+                            headers={"X-Share-Token": link1.share_token},
+                            json={"answered": True, "answer": "Okta SAML 2.0 required"},
+                        )
+                        assert clr_ans.status_code == 200
+                        assert clr_ans.json()["answered"] is True
+
+                        req_changes = await client.post(
+                            "/api/v1/shared-review/request-changes",
+                            headers={"X-Share-Token": link1.share_token},
+                            json={"reviewer_name": "Claire", "feedback": "Add Okta timeline."},
+                        )
+                        assert req_changes.status_code == 200
+                        assert req_changes.json()["approval_status"] == "CHANGES_REQUESTED"
+
+                        approve = await client.post(
+                            "/api/v1/shared-review/approve",
+                            headers={"X-Share-Token": link1.share_token},
+                            json={"reviewer_name": "Claire", "feedback": "Ready for kickoff!"},
+                        )
+                        assert approve.status_code == 200
+                        assert approve.json()["approval_status"] == "APPROVED"
+
+                        # Workspace bundle returns brief, comments, clarifications, requests, and reviews
+                        full_ws = await client.get(
+                            "/api/v1/shared-review",
+                            headers={"X-Share-Token": link1.share_token},
+                        )
+                        assert full_ws.status_code == 200
+                        ws_json = full_ws.json()
+                        assert len(ws_json["comments"]) == 2
+                        assert len(ws_json["clarification_requests"]) == 1
+                        assert len(ws_json["reviews"]) == 2
+
+                        # 7. Revoked and expired links cannot post comments or clarification requests
+                        rev_resp = await client.post(
+                            f"/api/v1/projects/{p_alice.id}/share-links/{link3.share_link.id}/revoke",
+                            headers={"Authorization": "Bearer alice-token"},
+                        )
+                        assert rev_resp.status_code == 200
+
+                        for path, body in (
+                            ("/api/v1/shared-review/comments", {"author_name": "Beta", "body": "Revoked"}),
+                            (
+                                "/api/v1/shared-review/clarification-requests",
+                                {"requester_name": "Beta", "question": "Revoked ask?"},
+                            ),
+                        ):
+                            rev_post = await client.post(
+                                path,
+                                headers={"X-Share-Token": link3.share_token},
+                                json=body,
+                            )
+                            assert rev_post.status_code == 404
+
+                        # Force-expire link1 in DB and verify 404 on comment/clarification posts
+                        async with pg_pool.acquire() as admin_conn:
+                            await admin_conn.execute(
+                                "UPDATE public.project_share_links SET created_at = now() - interval '2 days', expires_at = now() - interval '1 minute' WHERE id = $1",
+                                link1.share_link.id,
+                            )
+                        for path, body in (
+                            ("/api/v1/shared-review/comments", {"author_name": "Claire", "body": "Expired"}),
+                            (
+                                "/api/v1/shared-review/clarification-requests",
+                                {"requester_name": "Claire", "question": "Expired ask?"},
+                            ),
+                        ):
+                            exp_post = await client.post(
+                                path,
+                                headers={"X-Share-Token": link1.share_token},
+                                json=body,
+                            )
+                            assert exp_post.status_code == 404
                 finally:
                     app.dependency_overrides.clear()
             finally:

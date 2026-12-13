@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, status
 
 from app.api.dependencies import get_share_token_hash
 from app.schemas.error import ErrorResponse
@@ -13,6 +13,12 @@ from app.schemas.persistence import (
     SharedClarificationAnswerRequest,
     SharedClarificationItem,
     SharedClarificationListResponse,
+    SharedClarificationRequestCreateRequest,
+    SharedClarificationRequestItem,
+    SharedClarificationRequestListResponse,
+    SharedCommentCreateRequest,
+    SharedCommentItem,
+    SharedCommentListResponse,
     SharedReviewApprovalRequest,
     SharedReviewChangesRequest,
     SharedReviewSubmissionResponse,
@@ -162,5 +168,81 @@ async def request_changes_on_shared_brief(
         reviewer_name=payload.reviewer_name,
         reviewer_email=payload.reviewer_email,
         feedback=payload.feedback,
+        client_ip=_extract_client_ip(request),
+    )
+
+
+@router.get(
+    "/comments",
+    response_model=SharedCommentListResponse,
+    summary="List chronological comments scoped to the active share link",
+    responses=_SHARED_ERROR_RESPONSES,
+)
+async def list_shared_comments(
+    request: Request,
+    share_token_hash: str = Depends(get_share_token_hash),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> SharedCommentListResponse:
+    """List chronological client/owner conversation messages for the presenting link."""
+    return await service.list_shared_comments(
+        share_token_hash, client_ip=_extract_client_ip(request)
+    )
+
+
+@router.post(
+    "/comments",
+    response_model=SharedCommentItem,
+    status_code=status.HTTP_201_CREATED,
+    summary="Post a comment or reply on the active share link",
+    responses=_SHARED_ERROR_RESPONSES,
+)
+async def create_shared_comment(
+    payload: SharedCommentCreateRequest,
+    request: Request,
+    share_token_hash: str = Depends(get_share_token_hash),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> SharedCommentItem:
+    """Post a client comment or reply onto the share-link thread."""
+    return await service.create_shared_comment(
+        share_token_hash,
+        payload=payload,
+        client_ip=_extract_client_ip(request),
+    )
+
+
+@router.get(
+    "/clarification-requests",
+    response_model=SharedClarificationRequestListResponse,
+    summary="List client-initiated clarification requests for the active share link",
+    responses=_SHARED_ERROR_RESPONSES,
+)
+async def list_shared_clarification_requests(
+    request: Request,
+    share_token_hash: str = Depends(get_share_token_hash),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> SharedClarificationRequestListResponse:
+    """List client-initiated clarification questions permitted on this share link."""
+    return await service.list_shared_clarification_requests(
+        share_token_hash, client_ip=_extract_client_ip(request)
+    )
+
+
+@router.post(
+    "/clarification-requests",
+    response_model=SharedClarificationRequestItem,
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit a new client clarification request on the active share link",
+    responses=_SHARED_ERROR_RESPONSES,
+)
+async def create_shared_clarification_request(
+    payload: SharedClarificationRequestCreateRequest,
+    request: Request,
+    share_token_hash: str = Depends(get_share_token_hash),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> SharedClarificationRequestItem:
+    """Allow the client reviewer to request clarification when permitted on the link."""
+    return await service.create_shared_clarification_request(
+        share_token_hash,
+        payload=payload,
         client_ip=_extract_client_ip(request),
     )

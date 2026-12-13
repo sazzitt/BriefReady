@@ -298,6 +298,8 @@ class ProjectPersistenceService:
         project: ProjectRecord,
         pipeline: BriefReadyPipelineResponse,
         used_document_ids: list[UUID] | None = None,
+        is_initial_brief: bool | None = None,
+        skip_documents_query: bool = False,
         connection,
     ) -> ProjectWorkspaceResponse:
         target_status = _resolve_status_for_pipeline(pipeline)
@@ -343,11 +345,15 @@ class ProjectPersistenceService:
             requirement_id_by_code=req_id_by_code,
             connection=connection,
         )
+        if is_initial_brief is None:
+            is_initial_brief = (
+                await self._briefs_repo.get_current_for_project(
+                    actor, project.id, connection=connection
+                )
+            ) is None
         brief_note = (
             "Initial project brief generated."
-            if not await self._briefs_repo.get_current_for_project(
-                actor, project.id, connection=connection
-            )
+            if is_initial_brief
             else "Brief updated from new project analysis."
         )
         brief_record = await self._briefs_repo.create_version(
@@ -377,14 +383,14 @@ class ProjectPersistenceService:
         )
 
         documents = (
-            [
+            []
+            if skip_documents_query or self._documents_repo is None
+            else [
                 DocumentSummaryResponse.from_record(doc)
                 for doc in await self._documents_repo.list_for_project(
                     actor, project.id, connection=connection
                 )
             ]
-            if self._documents_repo is not None
-            else []
         )
 
         return ProjectWorkspaceResponse(
@@ -448,6 +454,8 @@ class ProjectPersistenceService:
                 actor=actor,
                 project=project,
                 pipeline=pipeline,
+                is_initial_brief=True,
+                skip_documents_query=True,
                 connection=conn,
             )
 

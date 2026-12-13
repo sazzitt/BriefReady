@@ -14,7 +14,7 @@ from app.api.dependencies import (
     get_current_user,
     get_optional_actor_context,
 )
-from app.repositories import ProjectStatus
+from app.repositories import ClientClarificationStatus, ProjectStatus
 from app.schemas.error import ErrorResponse
 from app.schemas.persistence import (
     BriefRestoreRequest,
@@ -27,6 +27,14 @@ from app.schemas.persistence import (
     DocumentContentResponse,
     DocumentListResponse,
     DocumentSummaryResponse,
+    OwnerClarificationRequestItem,
+    OwnerClarificationRequestListResponse,
+    OwnerClarificationRequestUpdateRequest,
+    OwnerCommentCreateRequest,
+    OwnerCommentItem,
+    OwnerCommentListResponse,
+    OwnerCommentMarkReadRequest,
+    OwnerCommentMarkReadResponse,
     OwnerReviewListResponse,
     PersistedBriefResponse,
     PersistedClarificationItem,
@@ -626,4 +634,107 @@ async def list_project_reviews(
     """List immutable client approvals and change requests newest first."""
     return await service.list_project_reviews(
         actor_ctx.actor, project_id=project_id, limit=limit, offset=offset
+    )
+
+
+@router.get(
+    "/{project_id}/comments",
+    response_model=OwnerCommentListResponse,
+    summary="List chronological client and owner comments for a project",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def list_project_comments(
+    project_id: UUID,
+    share_link_id: UUID | None = Query(default=None),
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> OwnerCommentListResponse:
+    """List chronological client/owner conversation messages and unread count."""
+    return await service.list_project_comments(
+        actor_ctx.actor, project_id=project_id, share_link_id=share_link_id
+    )
+
+
+@router.post(
+    "/{project_id}/comments",
+    response_model=OwnerCommentItem,
+    status_code=status.HTTP_201_CREATED,
+    summary="Post a project owner reply or comment to a share-link thread",
+    responses=_COMMON_ERROR_RESPONSES
+    | {409: {"model": ErrorResponse, "description": "Target share link is expired or revoked."}},
+)
+async def create_project_comment(
+    project_id: UUID,
+    payload: OwnerCommentCreateRequest,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> OwnerCommentItem:
+    """Post an authenticated project owner reply onto a share-link conversation."""
+    default_name = actor_ctx.user.full_name if actor_ctx.user is not None else None
+    return await service.create_owner_comment(
+        actor_ctx.actor,
+        project_id=project_id,
+        payload=payload,
+        default_author_name=default_name,
+    )
+
+
+@router.post(
+    "/{project_id}/comments/mark-read",
+    response_model=OwnerCommentMarkReadResponse,
+    summary="Mark unread client comments as read for a project or share link",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def mark_project_comments_read(
+    project_id: UUID,
+    payload: OwnerCommentMarkReadRequest | None = None,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> OwnerCommentMarkReadResponse:
+    """Mark unread client comments as seen by the project owner."""
+    share_link_id = payload.share_link_id if payload is not None else None
+    return await service.mark_project_comments_read(
+        actor_ctx.actor, project_id=project_id, share_link_id=share_link_id
+    )
+
+
+@router.get(
+    "/{project_id}/clarification-requests",
+    response_model=OwnerClarificationRequestListResponse,
+    summary="List client-initiated clarification requests for a project",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def list_project_clarification_requests(
+    project_id: UUID,
+    request_status: ClientClarificationStatus | None = Query(
+        default=None, alias="status"
+    ),
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> OwnerClarificationRequestListResponse:
+    """List client-initiated clarification questions newest first with status counts."""
+    return await service.list_project_clarification_requests(
+        actor_ctx.actor, project_id=project_id, status=request_status
+    )
+
+
+@router.patch(
+    "/{project_id}/clarification-requests/{request_id}",
+    response_model=OwnerClarificationRequestItem,
+    summary="Answer, resolve, or reopen a client-initiated clarification request",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def update_project_clarification_request(
+    project_id: UUID,
+    request_id: UUID,
+    payload: OwnerClarificationRequestUpdateRequest,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    service: ClientReviewService = Depends(get_client_review_service),
+) -> OwnerClarificationRequestItem:
+    """Record an owner answer or status update on one client clarification request."""
+    return await service.update_project_clarification_request(
+        actor_ctx.actor,
+        project_id=project_id,
+        request_id=request_id,
+        payload=payload,
     )

@@ -21,6 +21,10 @@ export type ReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED'
 
 export type ShareLinkStatus = 'ACTIVE' | 'EXPIRED' | 'REVOKED'
 
+export type CommentAuthorRole = 'CLIENT' | 'OWNER'
+
+export type ClientClarificationStatus = 'OPEN' | 'ANSWERED' | 'RESOLVED'
+
 export type BriefSourceType =
   | 'AI_GENERATED'
   | 'USER_EDITED'
@@ -466,6 +470,116 @@ export interface SharedReviewWorkspace {
   brief: SharedBrief | null
   clarifications: SharedClarificationItem[]
   reviews: SharedReviewItem[]
+  comments?: SharedCommentItem[]
+  clarification_requests?: SharedClarificationRequestItem[]
+}
+
+export interface OwnerCommentCreateRequest {
+  share_link_id?: string | null
+  parent_comment_id?: string | null
+  author_name?: string | null
+  body: string
+}
+
+export interface OwnerCommentItem {
+  id: string
+  project_id: string
+  share_link_id: string
+  share_link_label: string | null
+  parent_comment_id: string | null
+  author_role: CommentAuthorRole
+  author_name: string
+  body: string
+  owner_read_at: string | null
+  created_at: string
+}
+
+export interface OwnerCommentListResponse {
+  items: OwnerCommentItem[]
+  total: number
+  unread_client_count: number
+}
+
+export interface OwnerCommentMarkReadRequest {
+  share_link_id?: string | null
+}
+
+export interface OwnerCommentMarkReadResponse {
+  marked_count: number
+  unread_client_count: number
+}
+
+export interface SharedCommentCreateRequest {
+  author_name: string
+  body: string
+  parent_comment_id?: string | null
+}
+
+export interface SharedCommentItem {
+  id: string
+  parent_comment_id: string | null
+  author_role: CommentAuthorRole
+  author_name: string
+  body: string
+  created_at: string
+}
+
+export interface SharedCommentListResponse {
+  items: SharedCommentItem[]
+  total: number
+}
+
+export interface OwnerClarificationRequestItem {
+  id: string
+  project_id: string
+  share_link_id: string
+  share_link_label: string | null
+  requester_name: string
+  question: string
+  context_note: string | null
+  status: ClientClarificationStatus
+  owner_response: string | null
+  responded_at: string | null
+  resolved_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface OwnerClarificationRequestListResponse {
+  items: OwnerClarificationRequestItem[]
+  total: number
+  open_count: number
+  answered_count: number
+  resolved_count: number
+}
+
+export interface OwnerClarificationRequestUpdateRequest {
+  status?: ClientClarificationStatus | null
+  owner_response?: string | null
+}
+
+export interface SharedClarificationRequestCreateRequest {
+  requester_name: string
+  question: string
+  context_note?: string | null
+}
+
+export interface SharedClarificationRequestItem {
+  id: string
+  requester_name: string
+  question: string
+  context_note: string | null
+  status: ClientClarificationStatus
+  owner_response: string | null
+  responded_at: string | null
+  resolved_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface SharedClarificationRequestListResponse {
+  allow_clarifications: boolean
+  items: SharedClarificationRequestItem[]
 }
 
 export interface SharedReviewApprovalRequest {
