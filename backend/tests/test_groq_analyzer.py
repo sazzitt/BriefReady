@@ -1058,3 +1058,277 @@ class TestSourceEvidenceGroundingAndBriefResilience:
         assert result.analysis.requirements[2].source_document_id == doc_id
         assert result.analysis.requirements[3].source_document_id is None
         assert result.analysis.requirements[3].is_inferred is True
+
+    @pytest.mark.anyio
+    async def test_pdf_slash_hyphen_spacing_tight_parenthetical_skip_and_project_context(self) -> None:
+        doc_id = uuid4()
+        pages = [
+            "Deliver modern UI / UX workflows with real - time sync and export support.",
+            "Support role-based (RBAC v2) access control for workspace admins and auditors.",
+        ]
+        doc = DocumentAnalysisContext(
+            document_id=doc_id,
+            filename="multisource_spacing_spec.pdf",
+            file_format="PDF",
+            page_count=2,
+            extracted_text="\n\n".join(f"[Page {i}]\n{txt}" for i, txt in enumerate(pages, start=1)),
+            page_segments=[
+                DocumentSegmentInput(page=i, label=f"Page {i}", text=txt)
+                for i, txt in enumerate(pages, start=1)
+            ],
+        )
+        submitted = "Build B2B web platform from the attached PDF."
+        project_ctx = "Deploy exclusively inside regulated EU healthcare tenants."
+        payload = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Modern UI/UX and Real-Time Sync",
+                    "description": "Provide UI/UX workflows and real-time sync.",
+                    "status": "CONFIRMED",
+                    "source_text": "modern UI/UX workflows with real-time sync",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 2,  # Intentionally off by +1 like production failure
+                    "source_label": "multisource_spacing_spec.pdf (p. 2)",
+                    "is_inferred": False,
+                    "source_type": "DOCUMENT",
+                },
+                {
+                    "id": "REQ-002",
+                    "title": "Role-Based Access Control",
+                    "description": "Support RBAC for admins and auditors.",
+                    "status": "CONFIRMED",
+                    "source_text": "Support role-based access control for workspace admins and auditors.",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 2,
+                    "source_label": "multisource_spacing_spec.pdf (p. 2)",
+                    "is_inferred": False,
+                    "source_type": "DOCUMENT",
+                },
+                {
+                    "id": "REQ-003",
+                    "title": "EU Regulated Deployment Context",
+                    "description": "Deploy for regulated EU healthcare tenants.",
+                    "status": "CONFIRMED",
+                    "source_text": "regulated EU healthcare tenants",
+                    "clarification_needed": False,
+                    "source_document_ref": None,
+                    "source_page": None,
+                    "source_label": "Project Context",
+                    "is_inferred": False,
+                    "source_type": "USER_INPUT",
+                },
+            ],
+            "total_requirements": 3,
+            "confirmed_count": 3,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        analyzer = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            client=_make_mock_groq_client(_mock_completion(json.dumps(payload))),
+            max_attempts=1,
+        )
+        result = await analyzer.analyze_request(
+            ClientRequest(original_text=submitted, project_context=project_ctx),
+            document_contexts=[doc],
+        )
+        r1, r2, r3 = result.requirements
+        assert r1.source_document_id == doc_id
+        assert r1.source_page == 1
+        assert r1.source_type == "DOCUMENT"
+        assert r2.source_document_id == doc_id
+        assert r2.source_page == 2
+        assert r2.source_type == "DOCUMENT"
+        assert r3.source_document_id is None
+        assert r3.source_page is None
+        assert r3.source_label == "Project Context"
+        assert r3.source_type == "USER_INPUT"
+
+    @pytest.mark.anyio
+    async def test_rejects_paraphrased_stitched_and_confirmed_ai_inferred_evidence(self) -> None:
+        doc_id = uuid4()
+        page_text = (
+            "Section 1 introduces mobile push notifications for urgent billing alerts.\n"
+            + ("filler clause details across unrelated paragraphs " * 8)
+            + "Section 2 defines encrypted backup retention for compliance reports."
+        )
+        doc = DocumentAnalysisContext(
+            document_id=doc_id,
+            filename="strict_guard_spec.pdf",
+            file_format="PDF",
+            page_count=1,
+            extracted_text=f"[Page 1]\n{page_text}",
+            page_segments=[DocumentSegmentInput(page=1, label="Page 1", text=page_text)],
+        )
+        submitted = "Build portal from specification."
+
+        # 1) Paraphrased quote with unmatched words must still be rejected
+        paraphrased = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Push Notifications",
+                    "description": "Send mobile alerts for invoices.",
+                    "status": "CONFIRMED",
+                    "source_text": "send smartphone alerts whenever billing events trigger",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 1,
+                    "source_label": "strict_guard_spec.pdf (p. 1)",
+                    "is_inferred": False,
+                    "source_type": "DOCUMENT",
+                }
+            ],
+            "total_requirements": 1,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        with pytest.raises(AIProviderError, match="ungrounded source evidence"):
+            await GroqAIAnalyzer(
+                api_key="gsk_mock_only_key",
+                client=_make_mock_groq_client(_mock_completion(json.dumps(paraphrased))),
+                max_attempts=1,
+            ).analyze_request(ClientRequest(original_text=submitted), document_contexts=[doc])
+
+        # 2) Distant stitched phrases (> max_gap apart on the same page) must still be rejected
+        stitched = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Billing Notifications and Backups",
+                    "description": "Stitched distant phrases.",
+                    "status": "CONFIRMED",
+                    "source_text": "mobile push notifications for urgent encrypted backup retention for compliance",
+                    "clarification_needed": False,
+                    "source_document_ref": "DOC-1",
+                    "source_page": 1,
+                    "source_label": "strict_guard_spec.pdf (p. 1)",
+                    "is_inferred": False,
+                    "source_type": "DOCUMENT",
+                }
+            ],
+            "total_requirements": 1,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        with pytest.raises(AIProviderError, match="ungrounded source evidence"):
+            await GroqAIAnalyzer(
+                api_key="gsk_mock_only_key",
+                client=_make_mock_groq_client(_mock_completion(json.dumps(stitched))),
+                max_attempts=1,
+            ).analyze_request(ClientRequest(original_text=submitted), document_contexts=[doc])
+
+        # 3) AI_INFERRED / is_inferred=True must NEVER be allowed as CONFIRMED
+        ai_inferred_confirmed = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "SSO Recommendation",
+                    "description": "Recommended enterprise SSO.",
+                    "status": "CONFIRMED",
+                    "source_text": "Build portal from specification.",
+                    "clarification_needed": False,
+                    "source_document_ref": None,
+                    "source_page": None,
+                    "source_label": None,
+                    "is_inferred": True,
+                    "source_type": "AI_INFERRED",
+                }
+            ],
+            "total_requirements": 1,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        with pytest.raises(AIProviderError, match="inferred recommendation as confirmed"):
+            await GroqAIAnalyzer(
+                api_key="gsk_mock_only_key",
+                client=_make_mock_groq_client(_mock_completion(json.dumps(ai_inferred_confirmed))),
+                max_attempts=1,
+            ).analyze_request(ClientRequest(original_text=submitted), document_contexts=[doc])
+
+    @pytest.mark.anyio
+    async def test_413_tpm_rate_limit_maps_to_rate_limit_exceeded_and_retry_lists_beyond_five_ids(self) -> None:
+        # Groq returns HTTP 413 with error_code="rate_limit_exceeded" for TPM bursts; must not mimic context limit
+        tpm_exc = groq.APIStatusError(
+            "Request too large for model on tokens per minute (TPM)",
+            response=_mock_httpx_response(413),
+            body={
+                "error": {
+                    "message": "Request too large for model openai/gpt-oss-120b on tokens per minute (TPM): Limit 8000, Requested 8120.",
+                    "type": "tokens",
+                    "code": "rate_limit_exceeded",
+                }
+            },
+        )
+        analyzer_tpm = GroqAIAnalyzer(
+            api_key="gsk_mock_only_key",
+            client=_make_mock_groq_client(tpm_exc),
+            max_attempts=2,
+        )
+        with pytest.raises(RateLimitExceededError):
+            await analyzer_tpm.analyze_request(ClientRequest(original_text="Need a CRM app."))
+
+        # Retry feedback must surface more than 5 failing requirement IDs (e.g. REQ-007)
+        submitted = "Build portal with seven confirmed requirements."
+        seven_bad = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": f"REQ-00{i}",
+                    "title": f"Req {i}",
+                    "description": f"Paraphrased item {i}.",
+                    "status": "CONFIRMED",
+                    "source_text": f"Completely fabricated requirement wording number {i}.",
+                    "clarification_needed": False,
+                }
+                for i in range(1, 8)
+            ],
+            "total_requirements": 7,
+            "confirmed_count": 7,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        fixed = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Portal Requirement",
+                    "description": "Build portal with seven confirmed requirements.",
+                    "status": "CONFIRMED",
+                    "source_text": "Build portal with seven confirmed requirements.",
+                    "clarification_needed": False,
+                }
+            ],
+            "total_requirements": 1,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        mock_client = SimpleNamespace(
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(
+                    create=AsyncMock(
+                        side_effect=[
+                            _mock_completion(json.dumps(seven_bad)),
+                            _mock_completion(json.dumps(fixed)),
+                        ]
+                    )
+                )
+            )
+        )
+        analyzer_retry = GroqAIAnalyzer(api_key="gsk_mock_only_key", client=mock_client, max_attempts=2)
+        res = await analyzer_retry.analyze_request(ClientRequest(original_text=submitted))
+        assert res.total_requirements == 1
+        second_prompt = mock_client.chat.completions.create.await_args_list[1].kwargs["messages"][1]["content"]
+        assert "REQ-007" in second_prompt

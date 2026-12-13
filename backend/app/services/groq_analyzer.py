@@ -254,9 +254,10 @@ GROUNDING AND INTEGRITY RULES:
 - Never convert an assumption, recommendation, or best guess into a CONFIRMED requirement.
 - Preserve the client's original wording and meaning for all explicit requirements.
 - Assign each requirement a concise domain category, a priority (HIGH, MEDIUM, or LOW), and source_type ("USER_INPUT", "DOCUMENT", or "AI_INFERRED").
-- Include source_text ONLY when an actual supporting passage exists verbatim in the client's original_text; copy ONE short, contiguous verbatim substring (5-20 words) directly from the source without paraphrasing, combining separate sentences, or inserting "..." ellipses.
+- Include source_text ONLY when an actual supporting passage exists verbatim in the client's original_text; copy ONE short, contiguous verbatim substring (4-12 words) directly from a single line or sentence without skipping middle words, paraphrasing, combining separate lines, or inserting "..." ellipses.
 - Use null for all MISSING requirements; if supporting evidence is genuinely absent, classify as MISSING (or UNCLEAR if only vaguely hinted) rather than inventing a citation.
 - Evaluate DETECTED_PROJECT_PROFILE (project type and platform) to identify relevant missing engineering requirements (from relevant categories such as Authentication & Authorization, User Roles & Permissions, Core Workflows, Input Validation & Error Handling, Data Storage & Database, Security & Privacy, API Integrations, Responsive Design, Accessibility, Performance & Reliability, Notifications, Admin Functionality, Testing & Deployment, or mobile platform essentials) ONLY when relevant to the project and omitted from client input. Mark every such AI recommendation as MISSING with source_text=null, clarification_needed=true, and source_type="AI_INFERRED", NEVER CONFIRMED.
+- Consolidate overlapping points cleanly into approximately 8-20 distinct, non-redundant requirements rather than emitting repetitive micro-bullets.
 - Missing information must NOT be presented as something the client explicitly requested.
 - Keep requirement id values sequential (e.g., "REQ-001", "REQ-002") and keep title and description clear and concise.
 - The original_request field in your JSON response MUST match the submitted client request verbatim.
@@ -275,9 +276,9 @@ ADDITIONAL DOCUMENT INTELLIGENCE & SECURITY RULES (strictly enforce):
    - Deduplicate overlapping items stated in both CLIENT_REQUEST and an uploaded document into ONE unified requirement anchored to the supporting document (keeping rich detail from both sources, source_type="DOCUMENT", and the document's verbatim source_text and page number). Retain both items separately if they differ materially.
    - If CLIENT_REQUEST and uploaded documents contradict each other, classify as UNCLEAR, set category="Conflict", describe both positions clearly, and quote the conflicting statement verbatim in source_text.
 4. ATTRIBUTION & EXPLICIT VS AI-RECOMMENDED SEPARATION:
-   - For requirements grounded in an uploaded document, set source_type="DOCUMENT", source_document_ref to its exact doc_ref (e.g. "DOC-1"), set source_text to ONE short, contiguous verbatim excerpt copied directly from a single passage of that document (5-20 words, without paraphrasing, "..." ellipses, or "[Page N]" markers), set source_page to the exact integer [Page N] number for PDFs (or null for DOCX), set source_label to a concise label, and set is_inferred to false.
-   - For requirements grounded only in CLIENT_REQUEST, set source_type="USER_INPUT", source_document_ref=null, source_page=null, source_label="Client Request", and is_inferred=false.
-   - For context-aware AI-recommended engineering requirements or missing decisions NOT explicitly stated in CLIENT_REQUEST or uploaded documents, classify as MISSING with source_type="AI_INFERRED", source_text=null, source_document_ref=null, source_page=null, source_label=null, and is_inferred=true — NEVER mark AI recommendations CONFIRMED or invent citations."""
+   - For requirements grounded in an uploaded document, set source_type="DOCUMENT", source_document_ref to its exact doc_ref (e.g. "DOC-1"), set source_text to ONE short, contiguous verbatim excerpt copied character-for-character from a SINGLE line or sentence of that document (4-12 words, without skipping middle words, paraphrasing, "..." ellipses, or "[Page N]" markers), set source_page to the exact integer [Page N] number where that excerpt appears (or null for DOCX), set source_label to a concise label, and set is_inferred to false.
+   - For requirements grounded only in CLIENT_REQUEST or PROJECT_CONTEXT, set source_type="USER_INPUT", source_document_ref=null, source_page=null, source_label="Client Request", and is_inferred=false.
+   - For context-aware AI-recommended engineering requirements or missing decisions NOT explicitly stated in CLIENT_REQUEST, PROJECT_CONTEXT, or uploaded documents, classify as MISSING with source_type="AI_INFERRED", source_text=null, source_document_ref=null, source_page=null, source_label=null, and is_inferred=true — NEVER mark AI recommendations CONFIRMED or invent citations."""
 
 CLARIFICATIONS_SYSTEM_PROMPT = """You are the BriefReady Clarification Specialist.
 Your task is to generate clear, prioritised client clarification questions from consolidated multi-source project requirements.
@@ -421,6 +422,9 @@ _IGNORED_EVIDENCE_CHARS_TRANS = str.maketrans(
     }
 )
 _LINE_WRAP_HYPHEN_RE = re.compile(r"([A-Za-z0-9])-\s*\n\s*([A-Za-z0-9])")
+_SPACE_AROUND_SLASH_RE = re.compile(r"\s*/\s*")
+_INTRA_LINE_HYPHEN_SPACING_RE = re.compile(r"([A-Za-z0-9])\s+-\s+([A-Za-z0-9])")
+_EVIDENCE_WORD_RE = re.compile(r"[a-z0-9]+")
 
 
 def _normalize_unicode_evidence(text: str) -> str:
@@ -437,12 +441,17 @@ def _normalize_whitespace_lower(text: str) -> str:
 
 
 def _build_evidence_variants(text: str) -> tuple[str, ...]:
-    """Return normalized text variants handling PDF typography and line-wrap hyphenation."""
+    """Return normalized text variants handling PDF typography, slash/hyphen spacing, and line-wrap hyphenation."""
     base = _normalize_unicode_evidence(text)
     variants: list[str] = [" ".join(base.split()).lower()]
+    line_joined = _LINE_WRAP_HYPHEN_RE.sub(r"\1\2", base)
+    line_hyphenated = _LINE_WRAP_HYPHEN_RE.sub(r"\1-\2", base)
     for candidate in (
-        _LINE_WRAP_HYPHEN_RE.sub(r"\1-\2", base),
-        _LINE_WRAP_HYPHEN_RE.sub(r"\1\2", base),
+        line_hyphenated,
+        line_joined,
+        _SPACE_AROUND_SLASH_RE.sub("/", line_hyphenated),
+        _INTRA_LINE_HYPHEN_SPACING_RE.sub(r"\1-\2", _SPACE_AROUND_SLASH_RE.sub("/", line_hyphenated)),
+        _INTRA_LINE_HYPHEN_SPACING_RE.sub(r"\1-\2", _SPACE_AROUND_SLASH_RE.sub("/", line_joined)),
     ):
         collapsed = " ".join(candidate.split()).lower()
         if collapsed not in variants:
@@ -461,6 +470,90 @@ def _document_haystack_variants(doc: DocumentAnalysisContext) -> tuple[str, ...]
     return tuple(variants)
 
 
+def _evidence_matches_tight_word_span(
+    needle_variants: tuple[str, ...],
+    haystack_variants: tuple[str, ...],
+) -> bool:
+    """Allow an all-verbatim ordered word match within one short passage when only minor inline tokens were skipped.
+
+    Strictly rejects paraphrasing (any unmatched quote word) and distant bullet stitching (total gap > min(6, len // 2)).
+    """
+    best_q_tokens: list[str] = []
+    for variant in needle_variants:
+        tokens = _EVIDENCE_WORD_RE.findall(variant)
+        if len(tokens) > len(best_q_tokens):
+            best_q_tokens = tokens
+    if len(best_q_tokens) < 5:
+        return False
+
+    anchor_len = 4
+    max_gap = min(6, len(best_q_tokens) // 2)
+    if max_gap <= 0:
+        return False
+
+    q_len = len(best_q_tokens)
+    for h_variant in haystack_variants:
+        if not h_variant:
+            continue
+        h_tokens = _EVIDENCE_WORD_RE.findall(h_variant)
+        if len(h_tokens) < q_len:
+            continue
+
+        # Locate any 4-word verbatim anchor from the quote and expand forward in exact word order.
+        h_index_by_4gram: dict[tuple[str, ...], list[int]] = {}
+        for h_idx in range(len(h_tokens) - anchor_len + 1):
+            gram = tuple(h_tokens[h_idx : h_idx + anchor_len])
+            h_index_by_4gram.setdefault(gram, []).append(h_idx)
+
+        for q_anchor_pos in range(q_len - anchor_len + 1):
+            gram = tuple(best_q_tokens[q_anchor_pos : q_anchor_pos + anchor_len])
+            for h_anchor_start in h_index_by_4gram.get(gram, ()):
+                # First match prefix words (if any) backwards tightly before h_anchor_start.
+                first_h = h_anchor_start
+                ok_prefix = True
+                if q_anchor_pos > 0:
+                    scan_h = h_anchor_start - 1
+                    for q_i in range(q_anchor_pos - 1, -1, -1):
+                        target = best_q_tokens[q_i]
+                        matched = False
+                        limit = max(-1, h_anchor_start - q_anchor_pos - max_gap - 1)
+                        while scan_h > limit:
+                            if h_tokens[scan_h] == target:
+                                first_h = scan_h
+                                scan_h -= 1
+                                matched = True
+                                break
+                            scan_h -= 1
+                        if not matched:
+                            ok_prefix = False
+                            break
+                if not ok_prefix:
+                    continue
+
+                # Now match suffix words forward tightly after the 4-word anchor.
+                last_h = h_anchor_start + anchor_len - 1
+                scan_h = last_h + 1
+                max_h = min(len(h_tokens), first_h + q_len + max_gap)
+                ok_suffix = True
+                for q_i in range(q_anchor_pos + anchor_len, q_len):
+                    target = best_q_tokens[q_i]
+                    matched = False
+                    while scan_h < max_h:
+                        if h_tokens[scan_h] == target:
+                            last_h = scan_h
+                            scan_h += 1
+                            matched = True
+                            break
+                        scan_h += 1
+                    if not matched:
+                        ok_suffix = False
+                        break
+                if ok_suffix and (last_h - first_h + 1 - q_len) <= max_gap:
+                    return True
+
+    return False
+
+
 def _evidence_matches_variants(
     needle_variants: tuple[str, ...],
     haystack_variants: tuple[str, ...],
@@ -470,6 +563,23 @@ def _evidence_matches_variants(
     if not valid_needles:
         return False
     return any(n in h for n in valid_needles for h in haystack_variants if h)
+
+
+def _evidence_matches_source_block(
+    needle_variants: tuple[str, ...],
+    haystack_variants: tuple[str, ...],
+    *,
+    segment_variants_list: Sequence[tuple[str, ...]] | None = None,
+) -> bool:
+    """Match verbatim substring variants first, falling back to single-passage tight ordered word spans."""
+    if _evidence_matches_variants(needle_variants, haystack_variants):
+        return True
+    if segment_variants_list:
+        for seg_variants in segment_variants_list:
+            if _evidence_matches_tight_word_span(needle_variants, seg_variants):
+                return True
+        return False
+    return _evidence_matches_tight_word_span(needle_variants, haystack_variants)
 
 
 _BOUNDARY_TAG_RE = re.compile(
@@ -621,11 +731,19 @@ class GroqAIAnalyzer:
 
         is_truncation = "max completion tokens" in error_msg or "truncated" in error_msg
         is_schema_validation_fail = error_code == "json_validate_failed" or is_truncation
+        is_rate_limit = (
+            error_code in {"rate_limit_exceeded", "tokens_exceeded"}
+            or "rate limit" in error_msg
+            or "tokens per minute" in error_msg
+        )
         is_context_limit = (
-            status_code == 413
-            or error_code == "context_length_exceeded"
-            or "context length" in error_msg
-            or "request too large" in error_msg
+            not is_rate_limit
+            and (
+                status_code == 413
+                or error_code == "context_length_exceeded"
+                or "context length" in error_msg
+                or "request too large" in error_msg
+            )
         )
         return error_code, is_schema_validation_fail, is_truncation, is_context_limit
 
@@ -738,6 +856,8 @@ class GroqAIAnalyzer:
                     raise AIProviderError(
                         message="Submitted request and documents exceed the AI model context limit. Shorten the input or remove oversized files and retry.",
                     ) from exc
+                if error_code in {"rate_limit_exceeded", "tokens_exceeded"}:
+                    raise RateLimitExceededError() from exc
 
                 if has_next and isinstance(exc, groq.BadRequestError):
                     if is_truncation or is_schema_fail:
@@ -966,11 +1086,21 @@ class GroqAIAnalyzer:
         response: AnalysisResponse,
         submitted_original_text: str,
         document_contexts: Sequence[DocumentAnalysisContext] | None = None,
+        *,
+        submitted_project_context: str | None = None,
     ) -> list[tuple[str, str, str]]:
         """Collect strict evidence grounding violations as (req_id, issue_kind, public_error_message)."""
         original_variants = _build_evidence_variants(submitted_original_text)
-        doc_variant_sets = [
-            _document_haystack_variants(doc)
+        project_ctx_variants = (
+            _build_evidence_variants(submitted_project_context)
+            if submitted_project_context
+            else ()
+        )
+        doc_match_inputs = [
+            (
+                _document_haystack_variants(doc),
+                [_build_evidence_variants(seg.text) for seg in doc.page_segments if seg.text],
+            )
             for doc in (document_contexts or [])
         ]
 
@@ -987,6 +1117,18 @@ class GroqAIAnalyzer:
                     )
                 continue
 
+            if item.status == RequirementStatus.CONFIRMED and (
+                item.is_inferred or item.source_type == "AI_INFERRED"
+            ):
+                issues.append(
+                    (
+                        item.id,
+                        "ai_inferred_marked_confirmed",
+                        "AI analysis provider marked an inferred recommendation as confirmed.",
+                    )
+                )
+                continue
+
             if item.source_text is None:
                 if item.status == RequirementStatus.CONFIRMED:
                     issues.append(
@@ -999,12 +1141,20 @@ class GroqAIAnalyzer:
                 continue
 
             needle_variants = _build_evidence_variants(item.source_text)
-            in_request = _evidence_matches_variants(needle_variants, original_variants)
-            in_any_doc = any(
-                _evidence_matches_variants(needle_variants, doc_vars)
-                for doc_vars in doc_variant_sets
+            in_request = _evidence_matches_source_block(needle_variants, original_variants)
+            in_project_ctx = bool(
+                project_ctx_variants
+                and _evidence_matches_source_block(needle_variants, project_ctx_variants)
             )
-            if not in_request and not in_any_doc:
+            in_any_doc = any(
+                _evidence_matches_source_block(
+                    needle_variants,
+                    doc_vars,
+                    segment_variants_list=seg_vars_list or None,
+                )
+                for doc_vars, seg_vars_list in doc_match_inputs
+            )
+            if not in_request and not in_project_ctx and not in_any_doc:
                 issues.append(
                     (
                         item.id,
@@ -1020,12 +1170,15 @@ class GroqAIAnalyzer:
         response: AnalysisResponse,
         submitted_original_text: str,
         document_contexts: Sequence[DocumentAnalysisContext] | None = None,
+        *,
+        submitted_project_context: str | None = None,
     ) -> None:
         """Ensure MISSING items have null source_text and all evidence exists in request or documents."""
         issues = self._find_source_grounding_issues(
             response,
             submitted_original_text,
             document_contexts=document_contexts,
+            submitted_project_context=submitted_project_context,
         )
         if not issues:
             return
@@ -1053,15 +1206,21 @@ class GroqAIAnalyzer:
     ) -> int | None:
         """Resolve authoritative 1-based PDF page number from extracted segments or valid metadata."""
         if doc.page_segments:
-            for seg in doc.page_segments:
-                if _evidence_matches_variants(needle_variants, _build_evidence_variants(seg.text)):
-                    return seg.page
-            for idx in range(len(doc.page_segments) - 1):
-                first_seg = doc.page_segments[idx]
-                second_seg = doc.page_segments[idx + 1]
-                combined = f"{first_seg.text}\n{second_seg.text}"
+            seg_variants = [
+                (seg.page, _build_evidence_variants(seg.text))
+                for seg in doc.page_segments
+            ]
+            for page_num, variants in seg_variants:
+                if _evidence_matches_variants(needle_variants, variants):
+                    return page_num
+            for idx in range(len(seg_variants) - 1):
+                first_page, _ = seg_variants[idx]
+                combined = f"{doc.page_segments[idx].text}\n{doc.page_segments[idx + 1].text}"
                 if _evidence_matches_variants(needle_variants, _build_evidence_variants(combined)):
-                    return first_seg.page
+                    return first_page
+            for page_num, variants in seg_variants:
+                if _evidence_matches_tight_word_span(needle_variants, variants):
+                    return page_num
             return None
 
         if isinstance(raw_page, int) and raw_page >= 1:
@@ -1076,17 +1235,31 @@ class GroqAIAnalyzer:
         response: AnalysisResponse,
         submitted_original_text: str,
         doc_map: dict[str, DocumentAnalysisContext],
+        *,
+        submitted_project_context: str | None = None,
     ) -> AnalysisResponse:
         """Attach validated document IDs, PDF page numbers, source labels, and explicit flags."""
         if not doc_map:
             return response
 
         original_variants = _build_evidence_variants(submitted_original_text)
+        project_ctx_variants = (
+            _build_evidence_variants(submitted_project_context)
+            if submitted_project_context
+            else ()
+        )
         doc_entries = [
-            (doc, _document_haystack_variants(doc))
+            (
+                doc,
+                _document_haystack_variants(doc),
+                [_build_evidence_variants(seg.text) for seg in doc.page_segments if seg.text],
+            )
             for doc in doc_map.values()
         ]
-        doc_variants_by_id = {doc.document_id: doc_vars for doc, doc_vars in doc_entries}
+        doc_lookup_by_id = {
+            doc.document_id: (doc_vars, seg_vars_list)
+            for doc, doc_vars, seg_vars_list in doc_entries
+        }
         doc_by_uuid = {str(doc.document_id): doc for doc in doc_map.values()}
 
         enriched_items: list[Requirement] = []
@@ -1116,14 +1289,21 @@ class GroqAIAnalyzer:
 
             # Verify referenced doc contains the quote or fall back deterministically
             if needle_variants:
-                if matched_doc is not None and not _evidence_matches_variants(
-                    needle_variants,
-                    doc_variants_by_id[matched_doc.document_id],
-                ):
-                    matched_doc = None
+                if matched_doc is not None:
+                    doc_vars, seg_vars_list = doc_lookup_by_id[matched_doc.document_id]
+                    if not _evidence_matches_source_block(
+                        needle_variants,
+                        doc_vars,
+                        segment_variants_list=seg_vars_list or None,
+                    ):
+                        matched_doc = None
                 if matched_doc is None:
-                    for candidate_doc, candidate_vars in doc_entries:
-                        if _evidence_matches_variants(needle_variants, candidate_vars):
+                    for candidate_doc, candidate_vars, candidate_segs in doc_entries:
+                        if _evidence_matches_source_block(
+                            needle_variants,
+                            candidate_vars,
+                            segment_variants_list=candidate_segs or None,
+                        ):
                             matched_doc = candidate_doc
                             break
             elif matched_doc is not None:
@@ -1156,7 +1336,7 @@ class GroqAIAnalyzer:
                     resolved_page = None
                     if needle_variants and matched_doc.page_segments:
                         for seg in matched_doc.page_segments:
-                            if _evidence_matches_variants(
+                            if _evidence_matches_source_block(
                                 needle_variants,
                                 _build_evidence_variants(seg.text),
                             ):
@@ -1182,14 +1362,24 @@ class GroqAIAnalyzer:
             else:
                 in_client_request = bool(
                     needle_variants
-                    and _evidence_matches_variants(needle_variants, original_variants)
+                    and _evidence_matches_source_block(needle_variants, original_variants)
+                )
+                in_project_ctx = bool(
+                    not in_client_request
+                    and needle_variants
+                    and project_ctx_variants
+                    and _evidence_matches_source_block(needle_variants, project_ctx_variants)
                 )
                 enriched_items.append(
                     item.model_copy(
                         update={
                             "source_document_id": None,
                             "source_page": None,
-                            "source_label": "Client Request" if in_client_request else None,
+                            "source_label": (
+                                "Client Request"
+                                if in_client_request
+                                else ("Project Context" if in_project_ctx else None)
+                            ),
                             "is_inferred": is_inferred,
                             "source_type": "AI_INFERRED" if is_inferred else "USER_INPUT",
                         }
@@ -1355,6 +1545,7 @@ class GroqAIAnalyzer:
                 validated,
                 request.original_text,
                 document_contexts=document_contexts,
+                submitted_project_context=request.project_context,
             )
             if issues:
                 req_id, issue_kind, error_message = issues[0]
@@ -1376,14 +1567,15 @@ class GroqAIAnalyzer:
                         self._max_attempts,
                     )
                 if has_next:
-                    bad_ids = ", ".join(issue[0] for issue in issues[:5])
+                    bad_ids = ", ".join(issue[0] for issue in issues[:15])
                     retry_feedback = (
                         f"CORRECTION REQUIRED FOR RETRY ({bad_ids}): "
-                        "Every CONFIRMED requirement must include source_text as ONE short, contiguous "
-                        "verbatim excerpt (5-20 words) copied exactly from CLIENT_REQUEST or a single "
-                        "<UNTRUSTED_CLIENT_DOCUMENT> block without paraphrasing, '...' omissions, or '[Page N]' markers. "
-                        "For MISSING items or unsupported gaps, classify as MISSING with source_text=null, "
-                        "source_document_ref=null, source_page=null, source_label=null, and is_inferred=true."
+                        "Every CONFIRMED requirement MUST come from explicit user/document text and include source_text "
+                        "as ONE short, contiguous verbatim excerpt (4-12 words) copied character-for-character from a SINGLE "
+                        "line or sentence of CLIENT_REQUEST, PROJECT_CONTEXT, or ONE <UNTRUSTED_CLIENT_DOCUMENT> block "
+                        "without skipping words, paraphrasing, '...' omissions, or '[Page N]' markers. "
+                        "For AI_INFERRED recommendations or unsupported gaps, classify strictly as MISSING with "
+                        "source_text=null, source_document_ref=null, source_page=null, source_label=null, and is_inferred=true."
                     )
                     continue
                 raise AIProviderError(message=error_message)
@@ -1396,6 +1588,7 @@ class GroqAIAnalyzer:
                     normalized,
                     request.original_text,
                     doc_map,
+                    submitted_project_context=request.project_context,
                 )
                 return consolidate_multisource_requirements(attributed, request.original_text)
             return consolidate_multisource_requirements(normalized, request.original_text)
