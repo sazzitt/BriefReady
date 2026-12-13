@@ -184,6 +184,7 @@ class TestJudgeDemoService:
     @pytest.mark.anyio
     async def test_authenticate_judge_demo_rate_limits_excessive_attempts(self) -> None:
         limiter = JudgeDemoRateLimiter(max_requests=1, window_seconds=60, use_shared_store=False)
+        assert limiter._scope == "public_review"
         demo_settings = Settings(
             _env_file=None,
             supabase_url="https://example.supabase.co",
@@ -202,6 +203,43 @@ class TestJudgeDemoService:
             await service.authenticate_judge_demo(client_ip="10.0.0.1")
         with pytest.raises(RateLimitExceededError):
             await service.authenticate_judge_demo(client_ip="10.0.0.1")
+
+    @pytest.mark.anyio
+    async def test_rate_limiter_uses_isolated_judge_prefix_and_skips_when_unconfigured(self) -> None:
+        spy_limiter = AsyncMock(spec=JudgeDemoRateLimiter)
+        unconfigured = JudgeDemoService(
+            app_settings=Settings(_env_file=None),
+            rate_limiter=spy_limiter,
+        )
+        with pytest.raises(ServiceUnavailableError):
+            await unconfigured.authenticate_judge_demo(client_ip="203.0.113.5")
+        spy_limiter.check_and_record_async.assert_not_called()
+
+        demo_settings = Settings(
+            _env_file=None,
+            supabase_url="https://example.supabase.co",
+            supabase_anon_key="anon-key",
+            judge_demo_email="judge@example.com",
+            judge_demo_password="secret",
+        )
+        mock_http = AsyncMock(spec=httpx.AsyncClient)
+        mock_http.post.return_value = httpx.Response(401, json={"error": "invalid_grant"})
+        configured = JudgeDemoService(
+            app_settings=demo_settings,
+            http_client=mock_http,
+            rate_limiter=spy_limiter,
+        )
+        with pytest.raises(UnauthorizedError):
+            await configured.authenticate_judge_demo(client_ip="203.0.113.5")
+        spy_limiter.check_and_record_async.assert_awaited_once_with(
+            "judge_demo_login:203.0.113.5"
+        )
+
+        # Verify default instance carries allowed PostgreSQL scope
+        real_limiter = JudgeDemoRateLimiter(
+            max_requests=5, window_seconds=60, use_shared_store=False
+        )
+        assert real_limiter._scope == "public_review"
 
     @pytest.mark.anyio
     async def test_load_shopease_sample_is_idempotent_and_verifies_pdf_integrity(self, monkeypatch) -> None:

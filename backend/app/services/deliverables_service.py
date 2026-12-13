@@ -1,10 +1,9 @@
 """Service layer for deliverables checklist generation."""
 
-from app.core.config import settings
 from app.core.exceptions import ServiceUnavailableError
 from app.schemas.generation import DeliverablesRequest, DeliverablesResponse
 from app.services.ai_analyzer import BaseDeliverablesGenerator
-from app.services.analysis_service import _get_cached_groq_analyzer
+from app.services.analysis_service import get_configured_ai_analyzer
 
 
 class DeliverablesService:
@@ -27,16 +26,4 @@ class DeliverablesService:
 
 def get_deliverables_service() -> DeliverablesService:
     """FastAPI dependency provider for DeliverablesService."""
-    if settings.groq_api_key is None:
-        return DeliverablesService(generator=None)
-
-    api_key_value = settings.groq_api_key.get_secret_value().strip()
-    if not api_key_value:
-        return DeliverablesService(generator=None)
-
-    analyzer = _get_cached_groq_analyzer(
-        api_key=api_key_value,
-        model=settings.groq_model,
-        timeout_seconds=settings.groq_timeout_seconds,
-    )
-    return DeliverablesService(generator=analyzer)
+    return DeliverablesService(generator=get_configured_ai_analyzer())

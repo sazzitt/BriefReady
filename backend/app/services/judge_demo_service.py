@@ -112,8 +112,9 @@ class JudgeDemoRateLimiter(SlidingWindowRateLimiter):
         use_shared_store: bool = True,
         fail_closed_on_store_error: bool = True,
     ) -> None:
+        # Reuse existing DB-allowed 'public_review' scope with disjoint 'judge_demo_login:' actor prefix.
         super().__init__(
-            scope="judge_demo_login",
+            scope="public_review",
             max_requests=max_requests,
             window_seconds=window_seconds,
             exceeded_message="Too many judge demo login attempts. Please wait a moment and retry.",
@@ -169,8 +170,6 @@ class JudgeDemoService:
 
     async def authenticate_judge_demo(self, *, client_ip: str) -> JudgeDemoLoginResponse:
         """Sign into the configured isolated demo account via Supabase Auth password grant."""
-        await self._rate_limiter.check_and_record_async(client_ip)
-
         supabase_url = (self._settings.supabase_url or "").strip().rstrip("/")
         demo_email = (self._settings.judge_demo_email or "").strip()
         demo_password = (
@@ -187,6 +186,8 @@ class JudgeDemoService:
                     "Sign in manually or configure JUDGE_DEMO_EMAIL and JUDGE_DEMO_PASSWORD."
                 ),
             )
+
+        await self._rate_limiter.check_and_record_async(f"judge_demo_login:{client_ip}")
 
         token_url = f"{supabase_url}/auth/v1/token?grant_type=password"
         headers = {

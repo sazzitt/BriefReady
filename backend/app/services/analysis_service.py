@@ -3,17 +3,20 @@
 import inspect
 import logging
 from collections.abc import Sequence
+from typing import Any
 
 from app.core.config import settings
 from app.core.exceptions import ServiceUnavailableError
 from app.schemas.analysis import AnalysisResponse
 from app.schemas.requirement import ClientRequest, DocumentAnalysisContext
 from app.services.ai_analyzer import BaseAIAnalyzer
+from app.services.ai_provider import FailoverAIAnalyzer
+from app.services.gemini_analyzer import GeminiAIAnalyzer
 from app.services.groq_analyzer import GroqAIAnalyzer
 
 logger = logging.getLogger(__name__)
 
-_analyzer_registry: dict[tuple[str, str, float], GroqAIAnalyzer] = {}
+_analyzer_registry: dict[tuple[Any, ...], Any] = {}
 
 
 class AnalysisService:
@@ -52,6 +55,7 @@ def _get_cached_groq_analyzer(
 ) -> GroqAIAnalyzer:
     """Create and reuse an open GroqAIAnalyzer client for the active configuration."""
     cache_key = (
+        "groq",
         api_key,
         model,
         timeout_seconds,
@@ -69,6 +73,37 @@ def _get_cached_groq_analyzer(
         timeout_seconds=timeout_seconds,
         max_completion_tokens=max_completion_tokens,
         reasoning_effort=reasoning_effort,
+        max_attempts=max_attempts,
+    )
+    _analyzer_registry[cache_key] = analyzer
+    return analyzer
+
+
+def _get_cached_gemini_analyzer(
+    api_key: str,
+    model: str,
+    timeout_seconds: float,
+    max_output_tokens: int = 8192,
+    max_attempts: int = 3,
+) -> GeminiAIAnalyzer:
+    """Create and reuse an open GeminiAIAnalyzer client for the active configuration."""
+    cache_key = (
+        "gemini",
+        api_key,
+        model,
+        timeout_seconds,
+        max_output_tokens,
+        max_attempts,
+    )
+    cached = _analyzer_registry.get(cache_key)
+    if cached is not None and not cached.is_closed:
+        return cached
+
+    analyzer = GeminiAIAnalyzer(
+        api_key=api_key,
+        model=model,
+        timeout_seconds=timeout_seconds,
+        max_output_tokens=max_output_tokens,
         max_attempts=max_attempts,
     )
     _analyzer_registry[cache_key] = analyzer
@@ -113,6 +148,58 @@ def get_configured_groq_analyzer() -> GroqAIAnalyzer | None:
     )
 
 
+def get_configured_gemini_analyzer() -> GeminiAIAnalyzer | None:
+    """Return the shared cached GeminiAIAnalyzer if GEMINI_API_KEY is configured, else None."""
+    if settings.gemini_api_key is None:
+        return None
+
+    api_key_value = settings.gemini_api_key.get_secret_value().strip()
+    if not api_key_value:
+        return None
+
+    return _get_cached_gemini_analyzer(
+        api_key=api_key_value,
+        model=settings.gemini_model,
+        timeout_seconds=settings.gemini_timeout_seconds,
+        max_output_tokens=settings.gemini_max_output_tokens,
+        max_attempts=settings.gemini_retry_attempts,
+    )
+
+
+def get_configured_ai_analyzer() -> Any | None:
+    """Unified provider factory returning primary + automatic fallback AI analyzer."""
+    gemini = get_configured_gemini_analyzer()
+    groq = get_configured_groq_analyzer()
+
+    if gemini is None and groq is None:
+        return None
+    if gemini is None:
+        return groq
+    if groq is None:
+        return gemini
+    if not settings.ai_fallback_enabled:
+        return gemini if settings.ai_primary_provider == "gemini" else groq
+
+    if settings.ai_primary_provider == "groq":
+        primary, fallback, p_name, f_name = groq, gemini, "groq", "gemini"
+    else:
+        primary, fallback, p_name, f_name = gemini, groq, "gemini", "groq"
+
+    composite_key = ("failover", p_name, f_name, id(primary), id(fallback))
+    cached = _analyzer_registry.get(composite_key)
+    if cached is not None and not cached.is_closed:
+        return cached
+
+    wrapper = FailoverAIAnalyzer(
+        primary=primary,
+        fallback=fallback,
+        primary_name=p_name,
+        fallback_name=f_name,
+    )
+    _analyzer_registry[composite_key] = wrapper
+    return wrapper
+
+
 def get_analysis_service() -> AnalysisService:
     """FastAPI dependency provider for AnalysisService."""
-    return AnalysisService(analyzer=get_configured_groq_analyzer())
+    return AnalysisService(analyzer=get_configured_ai_analyzer())

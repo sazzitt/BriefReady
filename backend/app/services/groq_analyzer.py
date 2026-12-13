@@ -1,11 +1,12 @@
-"""Groq AI provider adapter implementing BriefReady analyzer and generator protocols."""
+"""Groq AI provider adapter and shared structured JSON validation engine."""
 
+import asyncio
 import inspect
 import json
 import logging
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import groq
@@ -642,37 +643,59 @@ def _build_document_context_block(
     return "\n\n".join(blocks), doc_map
 
 
-class GroqAIAnalyzer:
-    """Async Groq adapter translating requests into validated BriefReady outputs."""
+def _compute_backoff_delay(
+    attempt: int,
+    base_seconds: float,
+    retry_after_header: str | None = None,
+    *,
+    max_seconds: float = 3.0,
+) -> float:
+    """Compute bounded retry delay, honoring numeric Retry-After headers cleanly."""
+    if base_seconds <= 0.0:
+        return 0.0
+    if retry_after_header:
+        try:
+            parsed = float(retry_after_header.strip())
+        except ValueError:
+            parsed = -1.0
+        if parsed >= 0.0:
+            return min(max_seconds, parsed)
+    return min(max_seconds, base_seconds * (2 ** max(0, attempt - 1)))
+
+
+def _extract_retry_after_from_exc(exc: Exception) -> str | None:
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    getter = getattr(headers, "get", None)
+    if getter is None:
+        return None
+    raw = getter("retry-after") or getter("Retry-After")
+    return raw if isinstance(raw, str) else None
+
+
+class StructuredJsonAIAnalyzer:
+    """Provider-agnostic structured JSON analyzer with strict grounding, attribution, and BriefReady validation."""
 
     def __init__(
         self,
-        api_key: str,
-        model: str = "openai/gpt-oss-120b",
-        timeout_seconds: float = 30.0,
-        client: AsyncGroq | None = None,
         *,
-        max_completion_tokens: int = 8192,
-        reasoning_effort: str = "low",
+        model: str,
         max_attempts: int = 2,
+        retry_backoff_seconds: float = 0.25,
+        sleep_fn: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
-        cleaned_key = api_key.strip()
-        if not cleaned_key:
-            raise ServiceUnavailableError(
-                message="AI analysis engine is not configured. Missing Groq API key.",
-            )
         self._model = model
-        self._timeout_seconds = timeout_seconds
-        self._max_completion_tokens = max(1024, min(32768, max_completion_tokens))
-        self._reasoning_effort = (
-            reasoning_effort if reasoning_effort in {"low", "medium", "high"} else "low"
-        )
-        self._max_attempts = max(1, min(3, max_attempts))
-        self._client = client or AsyncGroq(
-            api_key=cleaned_key,
-            timeout=timeout_seconds,
-        )
+        self._max_attempts = max(1, min(5, max_attempts))
+        self._retry_backoff_seconds = max(0.0, retry_backoff_seconds)
+        self._sleep = sleep_fn or asyncio.sleep
         self._closed = False
+
+    @property
+    def model_name(self) -> str:
+        """Return the configured model identifier."""
+        return self._model
 
     @property
     def is_closed(self) -> bool:
@@ -680,72 +703,8 @@ class GroqAIAnalyzer:
         return self._closed
 
     async def close(self) -> None:
-        """Close the underlying AsyncGroq HTTP client idempotently."""
-        if self._closed:
-            return
+        """Close underlying resources idempotently."""
         self._closed = True
-        close_fn = getattr(self._client, "close", None)
-        if close_fn is None:
-            return
-        result = close_fn()
-        if inspect.isawaitable(result):
-            await result
-
-    def _build_response_format(
-        self,
-        *,
-        schema_name: str,
-        json_schema: dict[str, Any],
-        force_json_object: bool = False,
-    ) -> dict[str, Any]:
-        """Select strict json_schema when supported, otherwise json_object mode."""
-        if not force_json_object and self._model.startswith(_STRICT_JSON_SCHEMA_MODEL_PREFIXES):
-            return {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": schema_name,
-                    "strict": True,
-                    "schema": json_schema,
-                },
-            }
-        return {"type": "json_object"}
-
-    @staticmethod
-    def _extract_groq_error_flags(exc: groq.GroqError) -> tuple[str | None, bool, bool, bool]:
-        """Inspect GroqError status/body safely without logging prompts or user secrets."""
-        status_code = getattr(exc, "status_code", None)
-        body = getattr(exc, "body", None)
-        error_code: str | None = None
-        error_msg = ""
-        if isinstance(body, dict):
-            err_obj = body.get("error")
-            if isinstance(err_obj, dict):
-                raw_code = err_obj.get("code")
-                raw_msg = err_obj.get("message")
-                if isinstance(raw_code, str) and raw_code.strip():
-                    error_code = raw_code.strip().lower()
-                if isinstance(raw_msg, str):
-                    error_msg = raw_msg.lower()
-        elif isinstance(exc, Exception):
-            error_msg = str(exc).lower()
-
-        is_truncation = "max completion tokens" in error_msg or "truncated" in error_msg
-        is_schema_validation_fail = error_code == "json_validate_failed" or is_truncation
-        is_rate_limit = (
-            error_code in {"rate_limit_exceeded", "tokens_exceeded"}
-            or "rate limit" in error_msg
-            or "tokens per minute" in error_msg
-        )
-        is_context_limit = (
-            not is_rate_limit
-            and (
-                status_code == 413
-                or error_code == "context_length_exceeded"
-                or "context length" in error_msg
-                or "request too large" in error_msg
-            )
-        )
-        return error_code, is_schema_validation_fail, is_truncation, is_context_limit
 
     @staticmethod
     def _parse_json_object(raw_content: str) -> dict[str, Any]:
@@ -772,200 +731,8 @@ class GroqAIAnalyzer:
         schema_name: str,
         json_schema: dict[str, Any],
     ) -> dict[str, Any]:
-        """Call Groq chat completions with explicit completion budgets and bounded retries."""
-        if self._closed:
-            raise ServiceUnavailableError(
-                message="AI analysis client is closed and unavailable.",
-            )
-
-        use_json_object_fallback = False
-        use_reasoning_effort = self._model.startswith(_REASONING_EFFORT_MODEL_PREFIXES)
-        attempt_max_tokens = self._max_completion_tokens
-
-        for attempt in range(1, self._max_attempts + 1):
-            has_next = attempt < self._max_attempts
-            create_kwargs: dict[str, Any] = {
-                "model": self._model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "temperature": 0.1,
-                "max_completion_tokens": attempt_max_tokens,
-                "response_format": self._build_response_format(
-                    schema_name=schema_name,
-                    json_schema=json_schema,
-                    force_json_object=use_json_object_fallback,
-                ),
-            }
-            if use_reasoning_effort:
-                create_kwargs["reasoning_effort"] = self._reasoning_effort
-
-            try:
-                completion = await self._client.chat.completions.create(**create_kwargs)
-            except (groq.AuthenticationError, groq.PermissionDeniedError) as exc:
-                logger.error(
-                    "Groq authentication/permission failure: model=%s status=%s",
-                    self._model,
-                    getattr(exc, "status_code", "unknown"),
-                )
-                raise ServiceUnavailableError(
-                    message="AI provider authentication or configuration error. Please contact the service administrator.",
-                ) from exc
-            except groq.RateLimitError as exc:
-                logger.warning(
-                    "Groq rate limit exceeded: model=%s status=%s",
-                    self._model,
-                    getattr(exc, "status_code", 429),
-                )
-                raise RateLimitExceededError() from exc
-            except groq.APITimeoutError as exc:
-                logger.warning(
-                    "Groq request timed out after %ss: model=%s",
-                    self._timeout_seconds,
-                    self._model,
-                )
-                raise AIProviderTimeoutError() from exc
-            except (groq.APIConnectionError, groq.InternalServerError) as exc:
-                logger.warning(
-                    "Groq provider unavailable: model=%s error_type=%s attempt=%d/%d",
-                    self._model,
-                    type(exc).__name__,
-                    attempt,
-                    self._max_attempts,
-                )
-                if has_next:
-                    continue
-                raise ServiceUnavailableError(
-                    message="AI analysis provider is temporarily unavailable. Please try again shortly.",
-                ) from exc
-            except groq.GroqError as exc:
-                error_code, is_schema_fail, is_truncation, is_context_limit = (
-                    self._extract_groq_error_flags(exc)
-                )
-                logger.error(
-                    "Groq provider error: model=%s error_type=%s status=%s error_code=%s attempt=%d/%d",
-                    self._model,
-                    type(exc).__name__,
-                    getattr(exc, "status_code", "unknown"),
-                    error_code or "unknown",
-                    attempt,
-                    self._max_attempts,
-                )
-                if is_context_limit:
-                    raise AIProviderError(
-                        message="Submitted request and documents exceed the AI model context limit. Shorten the input or remove oversized files and retry.",
-                    ) from exc
-                if error_code in {"rate_limit_exceeded", "tokens_exceeded"}:
-                    raise RateLimitExceededError() from exc
-
-                if has_next and isinstance(exc, groq.BadRequestError):
-                    if is_truncation or is_schema_fail:
-                        attempt_max_tokens = min(16384, max(attempt_max_tokens * 2, 12288))
-                        if not is_truncation:
-                            use_json_object_fallback = True
-                        continue
-                    if use_reasoning_effort and error_code in {None, "invalid_request_error"}:
-                        use_reasoning_effort = False
-                        continue
-
-                if is_truncation:
-                    raise AIProviderError(
-                        message="AI analysis output exceeded completion token limit before finishing. Please retry analysis or split large specifications into smaller documents.",
-                    ) from exc
-                if is_schema_fail:
-                    raise AIProviderError(
-                        message="AI analysis provider could not produce a schema-valid JSON response for this input. Please retry analysis.",
-                    ) from exc
-                raise AIProviderError() from exc
-            except Exception as exc:
-                logger.error(
-                    "Unexpected error calling Groq provider: model=%s error_type=%s",
-                    self._model,
-                    type(exc).__name__,
-                )
-                raise AIProviderError(
-                    message="Unexpected error while communicating with AI analysis provider.",
-                ) from exc
-
-            choices = getattr(completion, "choices", None)
-            if not choices:
-                logger.error(
-                    "Groq completion returned no choices: model=%s attempt=%d/%d",
-                    self._model,
-                    attempt,
-                    self._max_attempts,
-                )
-                if has_next:
-                    continue
-                raise AIProviderError(
-                    message="AI analysis provider returned an empty response.",
-                )
-
-            finish_reason = getattr(choices[0], "finish_reason", None)
-            raw_content = getattr(choices[0].message, "content", None)
-            if not isinstance(raw_content, str) or not raw_content.strip():
-                logger.error(
-                    "Groq completion message content was empty: model=%s finish_reason=%s attempt=%d/%d",
-                    self._model,
-                    finish_reason,
-                    attempt,
-                    self._max_attempts,
-                )
-                if has_next:
-                    attempt_max_tokens = min(16384, max(attempt_max_tokens * 2, 12288))
-                    continue
-                raise AIProviderError(
-                    message="AI analysis provider returned an empty response.",
-                )
-
-            if finish_reason == "length":
-                logger.warning(
-                    "Groq completion hit finish_reason=length: model=%s tokens=%d attempt=%d/%d",
-                    self._model,
-                    attempt_max_tokens,
-                    attempt,
-                    self._max_attempts,
-                )
-                if has_next:
-                    attempt_max_tokens = min(16384, max(attempt_max_tokens * 2, 12288))
-                    continue
-                raise AIProviderError(
-                    message="AI analysis output exceeded completion token limit before finishing. Please retry analysis or split large specifications into smaller documents.",
-                )
-
-            try:
-                return self._parse_json_object(raw_content)
-            except json.JSONDecodeError as exc:
-                logger.error(
-                    "Groq returned invalid JSON: model=%s error=%s attempt=%d/%d",
-                    self._model,
-                    exc.msg,
-                    attempt,
-                    self._max_attempts,
-                )
-                if has_next:
-                    attempt_max_tokens = min(16384, max(attempt_max_tokens * 2, 12288))
-                    use_json_object_fallback = True
-                    continue
-                raise AIProviderError(
-                    message="AI analysis provider returned invalid JSON output.",
-                ) from exc
-            except ValueError as exc:
-                logger.error(
-                    "Groq returned non-object JSON payload: model=%s attempt=%d/%d",
-                    self._model,
-                    attempt,
-                    self._max_attempts,
-                )
-                if has_next:
-                    use_json_object_fallback = True
-                    continue
-                raise AIProviderError(
-                    message="AI analysis provider returned an invalid JSON structure.",
-                ) from exc
-
-        raise AIProviderError()
+        """Subclasses implement provider-specific JSON completion transport."""
+        raise NotImplementedError
 
     @staticmethod
     def _build_user_prompt(
@@ -1321,7 +1088,7 @@ class GroqAIAnalyzer:
                 resolved_page: int | None = None
                 resolved_section_label: str | None = None
                 if matched_doc.file_format == "PDF":
-                    resolved_page = GroqAIAnalyzer._resolve_pdf_page(
+                    resolved_page = StructuredJsonAIAnalyzer._resolve_pdf_page(
                         needle_variants,
                         matched_doc,
                         raw.get("source_page"),
@@ -2133,3 +1900,335 @@ class GroqAIAnalyzer:
 
         self._validate_deliverables_grounding(validated, request)
         return self._normalize_deliverables(validated)
+
+
+class GroqAIAnalyzer(StructuredJsonAIAnalyzer):
+    """Async Groq adapter translating requests into validated BriefReady outputs."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "openai/gpt-oss-120b",
+        timeout_seconds: float = 30.0,
+        client: AsyncGroq | None = None,
+        *,
+        max_completion_tokens: int = 8192,
+        reasoning_effort: str = "low",
+        max_attempts: int = 2,
+        retry_backoff_seconds: float = 0.25,
+        sleep_fn: Callable[[float], Awaitable[None]] | None = None,
+    ) -> None:
+        cleaned_key = api_key.strip()
+        if not cleaned_key:
+            raise ServiceUnavailableError(
+                message="AI analysis engine is not configured. Missing Groq API key.",
+            )
+        super().__init__(
+            model=model,
+            max_attempts=max_attempts,
+            retry_backoff_seconds=retry_backoff_seconds,
+            sleep_fn=sleep_fn,
+        )
+        self._timeout_seconds = timeout_seconds
+        self._max_completion_tokens = max(1024, min(32768, max_completion_tokens))
+        self._reasoning_effort = (
+            reasoning_effort if reasoning_effort in {"low", "medium", "high"} else "low"
+        )
+        self._client = client or AsyncGroq(
+            api_key=cleaned_key,
+            timeout=timeout_seconds,
+        )
+
+    async def close(self) -> None:
+        """Close the underlying AsyncGroq HTTP client idempotently."""
+        if self._closed:
+            return
+        self._closed = True
+        close_fn = getattr(self._client, "close", None)
+        if close_fn is None:
+            return
+        result = close_fn()
+        if inspect.isawaitable(result):
+            await result
+
+    def _build_response_format(
+        self,
+        *,
+        schema_name: str,
+        json_schema: dict[str, Any],
+        force_json_object: bool = False,
+    ) -> dict[str, Any]:
+        """Select strict json_schema when supported, otherwise json_object mode."""
+        if not force_json_object and self._model.startswith(_STRICT_JSON_SCHEMA_MODEL_PREFIXES):
+            return {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": schema_name,
+                    "strict": True,
+                    "schema": json_schema,
+                },
+            }
+        return {"type": "json_object"}
+
+    @staticmethod
+    def _extract_groq_error_flags(exc: groq.GroqError) -> tuple[str | None, bool, bool, bool]:
+        """Inspect GroqError status/body safely without logging prompts or user secrets."""
+        status_code = getattr(exc, "status_code", None)
+        body = getattr(exc, "body", None)
+        error_code: str | None = None
+        error_msg = ""
+        if isinstance(body, dict):
+            err_obj = body.get("error")
+            if isinstance(err_obj, dict):
+                raw_code = err_obj.get("code")
+                raw_msg = err_obj.get("message")
+                if isinstance(raw_code, str) and raw_code.strip():
+                    error_code = raw_code.strip().lower()
+                if isinstance(raw_msg, str):
+                    error_msg = raw_msg.lower()
+        elif isinstance(exc, Exception):
+            error_msg = str(exc).lower()
+
+        is_truncation = "max completion tokens" in error_msg or "truncated" in error_msg
+        is_schema_validation_fail = error_code == "json_validate_failed" or is_truncation
+        is_rate_limit = (
+            error_code in {"rate_limit_exceeded", "tokens_exceeded"}
+            or "rate limit" in error_msg
+            or "tokens per minute" in error_msg
+        )
+        is_context_limit = (
+            not is_rate_limit
+            and (
+                status_code == 413
+                or error_code == "context_length_exceeded"
+                or "context length" in error_msg
+                or "request too large" in error_msg
+            )
+        )
+        return error_code, is_schema_validation_fail, is_truncation, is_context_limit
+
+    async def _execute_json_completion(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        schema_name: str,
+        json_schema: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Call Groq chat completions with explicit completion budgets and bounded retries."""
+        if self._closed:
+            raise ServiceUnavailableError(
+                message="AI analysis client is closed and unavailable.",
+            )
+
+        use_json_object_fallback = False
+        use_reasoning_effort = self._model.startswith(_REASONING_EFFORT_MODEL_PREFIXES)
+        attempt_max_tokens = self._max_completion_tokens
+
+        for attempt in range(1, self._max_attempts + 1):
+            has_next = attempt < self._max_attempts
+            create_kwargs: dict[str, Any] = {
+                "model": self._model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "temperature": 0.1,
+                "max_completion_tokens": attempt_max_tokens,
+                "response_format": self._build_response_format(
+                    schema_name=schema_name,
+                    json_schema=json_schema,
+                    force_json_object=use_json_object_fallback,
+                ),
+            }
+            if use_reasoning_effort:
+                create_kwargs["reasoning_effort"] = self._reasoning_effort
+
+            try:
+                completion = await self._client.chat.completions.create(**create_kwargs)
+            except (groq.AuthenticationError, groq.PermissionDeniedError) as exc:
+                logger.error(
+                    "Groq authentication/permission failure: model=%s status=%s",
+                    self._model,
+                    getattr(exc, "status_code", "unknown"),
+                )
+                raise ServiceUnavailableError(
+                    message="AI provider authentication or configuration error. Please contact the service administrator.",
+                ) from exc
+            except groq.RateLimitError as exc:
+                logger.warning(
+                    "Groq rate limit exceeded: model=%s status=%s attempt=%d/%d",
+                    self._model,
+                    getattr(exc, "status_code", 429),
+                    attempt,
+                    self._max_attempts,
+                )
+                if has_next:
+                    delay = _compute_backoff_delay(
+                        attempt,
+                        self._retry_backoff_seconds,
+                        _extract_retry_after_from_exc(exc),
+                    )
+                    if delay > 0:
+                        await self._sleep(delay)
+                    continue
+                raise RateLimitExceededError() from exc
+            except groq.APITimeoutError as exc:
+                logger.warning(
+                    "Groq request timed out after %ss: model=%s",
+                    self._timeout_seconds,
+                    self._model,
+                )
+                raise AIProviderTimeoutError() from exc
+            except (groq.APIConnectionError, groq.InternalServerError) as exc:
+                logger.warning(
+                    "Groq provider unavailable: model=%s error_type=%s attempt=%d/%d",
+                    self._model,
+                    type(exc).__name__,
+                    attempt,
+                    self._max_attempts,
+                )
+                if has_next:
+                    delay = _compute_backoff_delay(attempt, self._retry_backoff_seconds)
+                    if delay > 0:
+                        await self._sleep(delay)
+                    continue
+                raise ServiceUnavailableError(
+                    message="AI analysis provider is temporarily unavailable. Please try again shortly.",
+                ) from exc
+            except groq.GroqError as exc:
+                error_code, is_schema_fail, is_truncation, is_context_limit = (
+                    self._extract_groq_error_flags(exc)
+                )
+                logger.error(
+                    "Groq provider error: model=%s error_type=%s status=%s error_code=%s attempt=%d/%d",
+                    self._model,
+                    type(exc).__name__,
+                    getattr(exc, "status_code", "unknown"),
+                    error_code or "unknown",
+                    attempt,
+                    self._max_attempts,
+                )
+                if is_context_limit:
+                    raise AIProviderError(
+                        message="Submitted request and documents exceed the AI model context limit. Shorten the input or remove oversized files and retry.",
+                    ) from exc
+                if error_code in {"rate_limit_exceeded", "tokens_exceeded"}:
+                    if has_next:
+                        delay = _compute_backoff_delay(
+                            attempt,
+                            self._retry_backoff_seconds,
+                            _extract_retry_after_from_exc(exc),
+                        )
+                        if delay > 0:
+                            await self._sleep(delay)
+                        continue
+                    raise RateLimitExceededError() from exc
+
+                if has_next and isinstance(exc, groq.BadRequestError):
+                    if is_truncation or is_schema_fail:
+                        attempt_max_tokens = min(16384, max(attempt_max_tokens * 2, 12288))
+                        if not is_truncation:
+                            use_json_object_fallback = True
+                        continue
+                    if use_reasoning_effort and error_code in {None, "invalid_request_error"}:
+                        use_reasoning_effort = False
+                        continue
+
+                if is_truncation:
+                    raise AIProviderError(
+                        message="AI analysis output exceeded completion token limit before finishing. Please retry analysis or split large specifications into smaller documents.",
+                    ) from exc
+                if is_schema_fail:
+                    raise AIProviderError(
+                        message="AI analysis provider could not produce a schema-valid JSON response for this input. Please retry analysis.",
+                    ) from exc
+                raise AIProviderError() from exc
+            except Exception as exc:
+                logger.error(
+                    "Unexpected error calling Groq provider: model=%s error_type=%s",
+                    self._model,
+                    type(exc).__name__,
+                )
+                raise AIProviderError(
+                    message="Unexpected error while communicating with AI analysis provider.",
+                ) from exc
+
+            choices = getattr(completion, "choices", None)
+            if not choices:
+                logger.error(
+                    "Groq completion returned no choices: model=%s attempt=%d/%d",
+                    self._model,
+                    attempt,
+                    self._max_attempts,
+                )
+                if has_next:
+                    continue
+                raise AIProviderError(
+                    message="AI analysis provider returned an empty response.",
+                )
+
+            finish_reason = getattr(choices[0], "finish_reason", None)
+            raw_content = getattr(choices[0].message, "content", None)
+            if not isinstance(raw_content, str) or not raw_content.strip():
+                logger.error(
+                    "Groq completion message content was empty: model=%s finish_reason=%s attempt=%d/%d",
+                    self._model,
+                    finish_reason,
+                    attempt,
+                    self._max_attempts,
+                )
+                if has_next:
+                    attempt_max_tokens = min(16384, max(attempt_max_tokens * 2, 12288))
+                    continue
+                raise AIProviderError(
+                    message="AI analysis provider returned an empty response.",
+                )
+
+            if finish_reason == "length":
+                logger.warning(
+                    "Groq completion hit finish_reason=length: model=%s tokens=%d attempt=%d/%d",
+                    self._model,
+                    attempt_max_tokens,
+                    attempt,
+                    self._max_attempts,
+                )
+                if has_next:
+                    attempt_max_tokens = min(16384, max(attempt_max_tokens * 2, 12288))
+                    continue
+                raise AIProviderError(
+                    message="AI analysis output exceeded completion token limit before finishing. Please retry analysis or split large specifications into smaller documents.",
+                )
+
+            try:
+                return self._parse_json_object(raw_content)
+            except json.JSONDecodeError as exc:
+                logger.error(
+                    "Groq returned invalid JSON: model=%s error=%s attempt=%d/%d",
+                    self._model,
+                    exc.msg,
+                    attempt,
+                    self._max_attempts,
+                )
+                if has_next:
+                    attempt_max_tokens = min(16384, max(attempt_max_tokens * 2, 12288))
+                    use_json_object_fallback = True
+                    continue
+                raise AIProviderError(
+                    message="AI analysis provider returned invalid JSON output.",
+                ) from exc
+            except ValueError as exc:
+                logger.error(
+                    "Groq returned non-object JSON payload: model=%s attempt=%d/%d",
+                    self._model,
+                    attempt,
+                    self._max_attempts,
+                )
+                if has_next:
+                    use_json_object_fallback = True
+                    continue
+                raise AIProviderError(
+                    message="AI analysis provider returned an invalid JSON structure.",
+                ) from exc
+
+        raise AIProviderError()

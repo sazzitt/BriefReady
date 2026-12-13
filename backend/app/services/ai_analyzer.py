@@ -32,6 +32,8 @@ class BaseClarificationGenerator(Protocol):
     async def generate_clarifications(
         self,
         analysis: AnalysisResponse,
+        *,
+        project_context: str | None = None,
     ) -> ClarificationsResponse:
         """Generate prioritised questions for UNCLEAR and MISSING requirements."""
         ...

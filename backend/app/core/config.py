@@ -60,7 +60,46 @@ class Settings(BaseSettings):
         description="Whether cookies/authorization credentials are allowed in CORS requests.",
     )
 
-    # Groq AI provider configuration
+    # AI provider orchestration (Gemini primary + automatic Groq fallback)
+    ai_primary_provider: Literal["gemini", "groq"] = Field(
+        default="gemini",
+        description="Primary AI provider when configured ('gemini' preferred, 'groq' fallback).",
+    )
+    ai_fallback_enabled: bool = Field(
+        default=True,
+        description="Automatically fall back to the secondary AI provider on rate limits, timeouts, or 503 unavailability.",
+    )
+
+    # Google Gemini AI provider configuration (primary)
+    gemini_api_key: SecretStr | None = Field(
+        default=None,
+        description="Google Gemini API key secret for primary generateContent structured JSON analysis.",
+    )
+    gemini_model: str = Field(
+        default="gemini-3.8-flash",
+        min_length=1,
+        description="Verified active Google Gemini model identifier for primary analysis and generation.",
+    )
+    gemini_timeout_seconds: float = Field(
+        default=30.0,
+        gt=0.0,
+        le=300.0,
+        description="HTTP timeout in seconds for Google Gemini generateContent requests.",
+    )
+    gemini_max_output_tokens: int = Field(
+        default=8192,
+        ge=1024,
+        le=65536,
+        description="Maximum output tokens requested per Gemini structured JSON completion.",
+    )
+    gemini_retry_attempts: int = Field(
+        default=3,
+        ge=1,
+        le=5,
+        description="Total attempts for transient Gemini 429 rate-limit, 5xx, or MAX_TOKENS errors.",
+    )
+
+    # Groq AI provider configuration (fallback or standalone)
     groq_api_key: SecretStr | None = Field(
         default=None,
         description="Groq API key secret. Leave unset to keep AI analysis disabled (returns HTTP 503).",
@@ -286,6 +325,7 @@ class Settings(BaseSettings):
     )
 
     @field_validator(
+        "gemini_api_key",
         "groq_api_key",
         "supabase_jwt_secret",
         "supabase_service_role_key",

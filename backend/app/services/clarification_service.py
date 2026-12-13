@@ -2,12 +2,11 @@
 
 import inspect
 
-from app.core.config import settings
 from app.core.exceptions import ServiceUnavailableError
 from app.schemas.generation import ClarificationsRequest, ClarificationsResponse
 from app.schemas.requirement import RequirementStatus
 from app.services.ai_analyzer import BaseClarificationGenerator
-from app.services.analysis_service import _get_cached_groq_analyzer
+from app.services.analysis_service import get_configured_ai_analyzer
 
 
 class ClarificationService:
@@ -51,16 +50,4 @@ class ClarificationService:
 
 def get_clarification_service() -> ClarificationService:
     """FastAPI dependency provider for ClarificationService."""
-    if settings.groq_api_key is None:
-        return ClarificationService(generator=None)
-
-    api_key_value = settings.groq_api_key.get_secret_value().strip()
-    if not api_key_value:
-        return ClarificationService(generator=None)
-
-    analyzer = _get_cached_groq_analyzer(
-        api_key=api_key_value,
-        model=settings.groq_model,
-        timeout_seconds=settings.groq_timeout_seconds,
-    )
-    return ClarificationService(generator=analyzer)
+    return ClarificationService(generator=get_configured_ai_analyzer())

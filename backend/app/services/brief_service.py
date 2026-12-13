@@ -1,11 +1,10 @@
 """Service layer for structured ProjectBrief generation."""
 
-from app.core.config import settings
 from app.core.exceptions import ServiceUnavailableError
 from app.schemas.generation import ProjectBriefRequest
 from app.schemas.output_models import ProjectBrief
 from app.services.ai_analyzer import BaseBriefGenerator
-from app.services.analysis_service import _get_cached_groq_analyzer
+from app.services.analysis_service import get_configured_ai_analyzer
 
 
 class BriefService:
@@ -25,16 +24,4 @@ class BriefService:
 
 def get_brief_service() -> BriefService:
     """FastAPI dependency provider for BriefService."""
-    if settings.groq_api_key is None:
-        return BriefService(generator=None)
-
-    api_key_value = settings.groq_api_key.get_secret_value().strip()
-    if not api_key_value:
-        return BriefService(generator=None)
-
-    analyzer = _get_cached_groq_analyzer(
-        api_key=api_key_value,
-        model=settings.groq_model,
-        timeout_seconds=settings.groq_timeout_seconds,
-    )
-    return BriefService(generator=analyzer)
+    return BriefService(generator=get_configured_ai_analyzer())
