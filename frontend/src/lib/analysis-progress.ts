@@ -1,4 +1,5 @@
 import { BriefReadyApiError } from '../services/apiClient.ts'
+import type { GenerationJobStage } from '../types/briefready.ts'
 
 export type AnalysisStageId =
   | 'uploading_documents'
@@ -32,6 +33,7 @@ export interface AnalysisProgressState {
   uploadDetail: AnalysisUploadDetail | null
   elapsedSeconds: number
   errorMessage: string | null
+  backendSynced?: boolean
 }
 
 const ALL_ANALYSIS_STAGES: readonly AnalysisStageDefinition[] = [
@@ -106,6 +108,7 @@ export function createIdleAnalysisProgress(): AnalysisProgressState {
     uploadDetail: null,
     elapsedSeconds: 0,
     errorMessage: null,
+    backendSynced: false,
   }
 }
 
@@ -128,6 +131,7 @@ export function createRunningAnalysisProgress(options: {
       },
       elapsedSeconds: 0,
       errorMessage: null,
+      backendSynced: false,
     }
   }
   return {
@@ -138,6 +142,7 @@ export function createRunningAnalysisProgress(options: {
     uploadDetail: null,
     elapsedSeconds: 0,
     errorMessage: null,
+    backendSynced: false,
   }
 }
 
@@ -215,6 +220,9 @@ export function advancePipelineStageByElapsed(
     return state
   }
   const safeElapsed = Math.max(0, Math.floor(elapsedSeconds))
+  if (state.backendSynced) {
+    return { ...state, elapsedSeconds: safeElapsed }
+  }
   if (
     state.activeStageId === 'uploading_documents' ||
     state.activeStageId === 'extracting_documents'
@@ -239,6 +247,46 @@ export function advancePipelineStageByElapsed(
     activeStageId: resolvedStage,
     completedStages: completed,
     elapsedSeconds: safeElapsed,
+  }
+}
+
+/**
+ * Synchronizes progress UI monotonically with authoritative backend job stages.
+ */
+export function syncAnalysisStageFromBackend(
+  state: AnalysisProgressState,
+  backendStage: GenerationJobStage,
+): AnalysisProgressState {
+  if (state.status !== 'running') {
+    return state
+  }
+  let targetStage: AnalysisStageId | null = null
+  if (backendStage === 'queued' || backendStage === 'analyzing_requirements') {
+    targetStage = 'analyzing_requirements'
+  } else if (backendStage === 'identifying_artifacts') {
+    targetStage = 'identifying_artifacts'
+  } else if (backendStage === 'generating_brief') {
+    targetStage = 'generating_brief'
+  } else if (backendStage === 'preparing_results') {
+    targetStage = 'preparing_results'
+  }
+  if (!targetStage) {
+    return { ...state, backendSynced: true }
+  }
+
+  const orderedStages = getAnalysisStagesForWorkflow(state.hasDocuments).map((s) => s.id)
+  const currentIdx = state.activeStageId ? orderedStages.indexOf(state.activeStageId) : -1
+  const targetIdx = orderedStages.indexOf(targetStage)
+  const nextIdx = Math.max(currentIdx, targetIdx)
+  const nextStage = nextIdx >= 0 ? orderedStages[nextIdx] : targetStage
+  const completed = nextIdx > 0 ? orderedStages.slice(0, nextIdx) : state.completedStages
+
+  return {
+    ...state,
+    activeStageId: nextStage,
+    completedStages: completed,
+    uploadDetail: null,
+    backendSynced: true,
   }
 }
 
@@ -277,6 +325,9 @@ export function formatAnalysisFailureMessage(
   if (err instanceof BriefReadyApiError) {
     if (err.code === 'NETWORK_ERROR' || err.status === 0) {
       return 'Network request failed while running analysis. Check your connection and retry.'
+    }
+    if (err.status === 408 || err.code === 'REQUEST_TIMEOUT') {
+      return 'The analysis request timed out while waiting for BriefReady API. Please retry — your project and uploaded documents are saved.'
     }
     if (err.status === 504 || err.code === 'AI_PROVIDER_TIMEOUT') {
       return 'AI analysis timed out before finishing. Click Retry Analysis to run again.'

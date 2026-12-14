@@ -1,10 +1,11 @@
 """End-to-end BriefReady pipeline orchestration service."""
 
 import asyncio
+from collections.abc import Awaitable, Callable, Sequence
 import inspect
 import logging
 import re
-from collections.abc import Sequence
+import time
 
 from fastapi import Depends
 
@@ -44,6 +45,7 @@ class PipelineService:
         self._clarification_service = clarification_service
         self._brief_service = brief_service
         self._deliverables_service = deliverables_service
+        self.last_used_model: str | None = None
 
     @staticmethod
     def _validate_cross_artifact_integrity(
@@ -154,14 +156,42 @@ class PipelineService:
                         message="Pipeline returned a deliverable matching excluded scope_out.",
                     )
 
+    @staticmethod
+    async def _emit_stage(
+        stage_callback: Callable[[str], Awaitable[None] | None] | None,
+        stage: str,
+    ) -> None:
+        if stage_callback is None:
+            return
+        res = stage_callback(stage)
+        if inspect.isawaitable(res):
+            await res
+
+    def _resolve_active_model_name(self) -> str | None:
+        for svc, attr in (
+            (self._analysis_service, "_analyzer"),
+            (self._brief_service, "_generator"),
+            (self._deliverables_service, "_generator"),
+        ):
+            engine = getattr(svc, attr, None)
+            model = getattr(engine, "model_name", None)
+            if isinstance(model, str) and model.strip():
+                return model.strip()
+        return None
+
     async def run_pipeline(
         self,
         request: ClientRequest,
         *,
         document_contexts: Sequence[DocumentAnalysisContext] | None = None,
+        stage_callback: Callable[[str], Awaitable[None] | None] | None = None,
     ) -> BriefReadyPipelineResponse:
-        """Execute the full BriefReady generation workflow for a client request."""
+        """Execute the full BriefReady generation workflow with stage timing logs."""
+        pipeline_t0 = time.perf_counter()
+
         # Step 1: Requirement extraction and classification
+        await self._emit_stage(stage_callback, "analyzing_requirements")
+        t_analyze = time.perf_counter()
         if document_contexts:
             sig = inspect.signature(self._analysis_service.analyze_client_request)
             if "document_contexts" in sig.parameters:
@@ -172,31 +202,61 @@ class PipelineService:
                 analysis = await self._analysis_service.analyze_client_request(request)
         else:
             analysis = await self._analysis_service.analyze_client_request(request)
-
-        # Step 2: Generate clarifications and ProjectBrief concurrently
-        clarifications_task = self._clarification_service.generate_clarifications(
-            ClarificationsRequest(
-                analysis=analysis,
-                project_context=request.project_context,
-            )
-        )
-        brief_task = self._brief_service.generate_brief(
-            ProjectBriefRequest(
-                analysis=analysis,
-                project_context=request.project_context,
-            )
-        )
-        clarifications_response, brief = await asyncio.gather(
-            clarifications_task,
-            brief_task,
+        logger.info(
+            "Pipeline stage completed: stage=analyze duration_ms=%.1f requirements=%d",
+            (time.perf_counter() - t_analyze) * 1000,
+            len(analysis.requirements),
         )
 
-        # Step 3: Generate deliverables aligned with analysis and ProjectBrief
-        deliverables_response = await self._deliverables_service.generate_deliverables(
-            DeliverablesRequest(analysis=analysis, project_brief=brief)
+        # Step 2 + 3: Run clarifications in parallel with brief -> deliverables chain
+        await self._emit_stage(stage_callback, "identifying_artifacts")
+        t_clarif_start = time.perf_counter()
+
+        async def _run_clarifications():
+            resp = await self._clarification_service.generate_clarifications(
+                ClarificationsRequest(
+                    analysis=analysis,
+                    project_context=request.project_context,
+                )
+            )
+            logger.info(
+                "Pipeline stage completed: stage=clarifications duration_ms=%.1f count=%d",
+                (time.perf_counter() - t_clarif_start) * 1000,
+                len(resp.questions),
+            )
+            return resp
+
+        async def _run_brief_then_deliverables():
+            t_brief = time.perf_counter()
+            brief_res = await self._brief_service.generate_brief(
+                ProjectBriefRequest(
+                    analysis=analysis,
+                    project_context=request.project_context,
+                )
+            )
+            logger.info(
+                "Pipeline stage completed: stage=brief duration_ms=%.1f",
+                (time.perf_counter() - t_brief) * 1000,
+            )
+            await self._emit_stage(stage_callback, "generating_brief")
+            t_del = time.perf_counter()
+            del_res = await self._deliverables_service.generate_deliverables(
+                DeliverablesRequest(analysis=analysis, project_brief=brief_res)
+            )
+            logger.info(
+                "Pipeline stage completed: stage=deliverables duration_ms=%.1f count=%d",
+                (time.perf_counter() - t_del) * 1000,
+                len(del_res.deliverables),
+            )
+            return brief_res, del_res
+
+        clarifications_response, (brief, deliverables_response) = await asyncio.gather(
+            _run_clarifications(),
+            _run_brief_then_deliverables(),
         )
 
         # Step 4: Cross-artifact referential integrity verification
+        await self._emit_stage(stage_callback, "preparing_results")
         self._validate_cross_artifact_integrity(
             submitted_request=request,
             analysis=analysis,
@@ -204,7 +264,12 @@ class PipelineService:
             brief=brief,
             deliverables=deliverables_response.deliverables,
         )
+        logger.info(
+            "Pipeline completed: total_duration_ms=%.1f",
+            (time.perf_counter() - pipeline_t0) * 1000,
+        )
 
+        self.last_used_model = self._resolve_active_model_name()
         return BriefReadyPipelineResponse(
             analysis=analysis,
             clarifications=clarifications_response.questions,

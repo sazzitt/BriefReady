@@ -1094,3 +1094,29 @@ class SharedClarificationRequestCreateRequest(BaseModel):
     requester_name: ReviewerNameStr
     question: ClarificationRequestQuestionStr
     context_note: OptionalClarificationContextStr = None
+
+
+GenerationJobStatus = Literal["RUNNING", "COMPLETED", "FAILED"]
+GenerationJobStage = Literal[
+    "queued",
+    "analyzing_requirements",
+    "identifying_artifacts",
+    "generating_brief",
+    "preparing_results",
+    "completed",
+    "failed",
+]
+
+
+class GenerationJobStatusResponse(BaseModel):
+    """Tracked background generation job status for timeout-safe polling."""
+
+    job_id: UUID
+    project_id: UUID
+    status: GenerationJobStatus
+    stage: GenerationJobStage
+    started_at: datetime
+    updated_at: datetime
+    workspace: ProjectWorkspaceResponse | None = None
+    error_code: str | None = None
+    error_message: str | None = None

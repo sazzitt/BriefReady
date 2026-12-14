@@ -27,6 +27,7 @@ from app.schemas.persistence import (
     DocumentContentResponse,
     DocumentListResponse,
     DocumentSummaryResponse,
+    GenerationJobStatusResponse,
     OwnerClarificationRequestItem,
     OwnerClarificationRequestListResponse,
     OwnerClarificationRequestUpdateRequest,
@@ -60,6 +61,10 @@ from app.services.client_review_service import (
 from app.services.document_service import (
     DocumentIntelligenceService,
     get_document_intelligence_service,
+)
+from app.services.generation_job_service import (
+    GenerationJobService,
+    get_generation_job_service,
 )
 from app.services.project_service import (
     ProjectPersistenceService,
@@ -224,6 +229,44 @@ async def generate_for_project(
     """Generate and persist a new analysis run, clarifications, brief, and deliverables."""
     return await service.generate_for_existing_project(
         actor_ctx.actor, project_id, payload
+    )
+
+
+@router.post(
+    "/{project_id}/generate-jobs",
+    response_model=GenerationJobStatusResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Start or reuse a background AI pipeline generation job for an existing project",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def start_project_generation_job(
+    project_id: UUID,
+    payload: ClientRequest | None = None,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    job_service: GenerationJobService = Depends(get_generation_job_service),
+) -> GenerationJobStatusResponse:
+    """Start an isolated background analysis run and return a pollable job handle promptly."""
+    return await job_service.start_job(
+        actor_ctx.actor, project_id=project_id, payload=payload
+    )
+
+
+@router.get(
+    "/{project_id}/generate-jobs/{job_id}",
+    response_model=GenerationJobStatusResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Poll background AI generation job status and completed workspace",
+    responses=_COMMON_ERROR_RESPONSES,
+)
+async def get_project_generation_job_status(
+    project_id: UUID,
+    job_id: UUID,
+    actor_ctx: ActorContext = Depends(get_actor_context),
+    job_service: GenerationJobService = Depends(get_generation_job_service),
+) -> GenerationJobStatusResponse:
+    """Retrieve tracked generation progress or completed workspace for the active caller."""
+    return job_service.get_status(
+        actor_ctx.actor, project_id=project_id, job_id=job_id
     )
 
 

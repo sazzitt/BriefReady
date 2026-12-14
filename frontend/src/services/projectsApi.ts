@@ -13,6 +13,7 @@ import type {
   DocumentContentResponse,
   DocumentListResponse,
   DocumentSummary,
+  GenerationJobStatusResponse,
   HealthResponse,
   JudgeDemoLoginResponse,
   JudgeSampleProjectResponse,
@@ -130,7 +131,7 @@ export function createBriefReadyApi(client: ApiClient) {
       return client.request<ProjectGenerateResponse>('/api/v1/projects/generate', {
         method: 'POST',
         body: payload,
-        timeoutMs: 120_000,
+        timeoutMs: 180_000,
         signal,
       })
     },
@@ -181,9 +182,40 @@ export function createBriefReadyApi(client: ApiClient) {
       return client.request<ProjectWorkspace>(`/api/v1/projects/${projectId}/generate`, {
         method: 'POST',
         body: payload,
-        timeoutMs: 120_000,
+        timeoutMs: 180_000,
         signal,
       })
+    },
+
+    startGenerationJob(
+      projectId: string,
+      payload?: ClientRequest,
+      signal?: AbortSignal,
+    ): Promise<GenerationJobStatusResponse> {
+      return client.request<GenerationJobStatusResponse>(
+        `/api/v1/projects/${projectId}/generate-jobs`,
+        {
+          method: 'POST',
+          body: payload,
+          timeoutMs: 30_000,
+          signal,
+        },
+      )
+    },
+
+    getGenerationJobStatus(
+      projectId: string,
+      jobId: string,
+      signal?: AbortSignal,
+    ): Promise<GenerationJobStatusResponse> {
+      return client.request<GenerationJobStatusResponse>(
+        `/api/v1/projects/${projectId}/generate-jobs/${jobId}`,
+        {
+          method: 'GET',
+          timeoutMs: 20_000,
+          signal,
+        },
+      )
     },
 
     answerClarification(
@@ -217,7 +249,7 @@ export function createBriefReadyApi(client: ApiClient) {
     regenerateBrief(projectId: string, signal?: AbortSignal): Promise<PersistedBrief> {
       return client.request<PersistedBrief>(`/api/v1/projects/${projectId}/brief/regenerate`, {
         method: 'POST',
-        timeoutMs: 120_000,
+        timeoutMs: 180_000,
         signal,
       })
     },

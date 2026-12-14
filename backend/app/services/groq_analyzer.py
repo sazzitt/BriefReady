@@ -649,6 +649,7 @@ def _compute_backoff_delay(
     retry_after_header: str | None = None,
     *,
     max_seconds: float = 3.0,
+    max_retry_after_seconds: float = 15.0,
 ) -> float:
     """Compute bounded retry delay, honoring numeric Retry-After headers cleanly."""
     if base_seconds <= 0.0:
@@ -659,7 +660,7 @@ def _compute_backoff_delay(
         except ValueError:
             parsed = -1.0
         if parsed >= 0.0:
-            return min(max_seconds, parsed)
+            return min(max_retry_after_seconds, parsed)
     return min(max_seconds, base_seconds * (2 ** max(0, attempt - 1)))
 
 
@@ -1937,6 +1938,7 @@ class GroqAIAnalyzer(StructuredJsonAIAnalyzer):
         self._client = client or AsyncGroq(
             api_key=cleaned_key,
             timeout=timeout_seconds,
+            max_retries=0,
         )
 
     async def close(self) -> None:

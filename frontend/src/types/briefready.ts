@@ -616,3 +616,26 @@ export interface JudgeSampleProjectResponse {
   reused_document: boolean
   sample_pdf_filename: string
 }
+
+export type GenerationJobStatus = 'RUNNING' | 'COMPLETED' | 'FAILED'
+
+export type GenerationJobStage =
+  | 'queued'
+  | 'analyzing_requirements'
+  | 'identifying_artifacts'
+  | 'generating_brief'
+  | 'preparing_results'
+  | 'completed'
+  | 'failed'
+
+export interface GenerationJobStatusResponse {
+  job_id: string
+  project_id: string
+  status: GenerationJobStatus
+  stage: GenerationJobStage
+  started_at: string
+  updated_at: string
+  workspace: ProjectWorkspace | null
+  error_code: string | null
+  error_message: string | null
+}

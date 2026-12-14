@@ -11,14 +11,19 @@ import {
   formatAnalysisFailureMessage,
   getAnalysisStageLabel,
   getAnalysisStagesForWorkflow,
+  syncAnalysisStageFromBackend,
 } from '../src/lib/analysis-progress.ts'
 import {
+  executeExistingProjectRegeneration,
   executeNewProjectGeneration,
   type AnalysisWorkflowCallbacks,
   type GenerationApiAdapter,
 } from '../src/lib/analysis-workflow.ts'
 import { BriefReadyApiError, createApiClient } from '../src/services/apiClient.ts'
-import type { ProjectWorkspace } from '../src/types/briefready.ts'
+import type {
+  GenerationJobStatusResponse,
+  ProjectWorkspace,
+} from '../src/types/briefready.ts'
 
 describe('Analysis Progress workflow stages and state transitions', () => {
   it('omits document upload and extraction stages when no supporting documents are attached', () => {
@@ -394,5 +399,244 @@ describe('Analysis generation completion & race-condition regressions', () => {
       () => badClient.request('/api/v1/projects/generate', { method: 'POST', body: {} }),
       (err: unknown) => err instanceof BriefReadyApiError && err.code === 'INVALID_RESPONSE',
     )
+  })
+})
+
+describe('Tracked generation job polling & timeout resilience', () => {
+  it('syncs backend stages monotonically, tolerates transient poll errors, and completes cleanly on results-dashboard', async () => {
+    let progress = createIdleAnalysisProgress()
+    let activeWorkspace: ProjectWorkspace | null = null
+    let activeSection = 'project-brief'
+    let isGenerating = false
+    let pollCalls = 0
+    const observedStages: string[] = []
+    const sampleWorkspace = buildSampleWorkspace('proj-job-202')
+    const jobId = 'job-uuid-1'
+    const now = '2026-12-14T13:30:00Z'
+
+    const api: Pick<
+      GenerationApiAdapter,
+      'generateForProject' | 'startGenerationJob' | 'getGenerationJobStatus'
+    > = {
+      async generateForProject() {
+        throw new Error('sync generateForProject should not run when jobs API is available')
+      },
+      async startGenerationJob(projectId): Promise<GenerationJobStatusResponse> {
+        return {
+          job_id: jobId,
+          project_id: projectId,
+          status: 'RUNNING',
+          stage: 'analyzing_requirements',
+          started_at: now,
+          updated_at: now,
+          workspace: null,
+          error_code: null,
+          error_message: null,
+        }
+      },
+      async getGenerationJobStatus(projectId): Promise<GenerationJobStatusResponse> {
+        pollCalls += 1
+        if (pollCalls === 1) {
+          return {
+            job_id: jobId,
+            project_id: projectId,
+            status: 'RUNNING',
+            stage: 'identifying_artifacts',
+            started_at: now,
+            updated_at: now,
+            workspace: null,
+            error_code: null,
+            error_message: null,
+          }
+        }
+        if (pollCalls === 2) {
+          // Transient network hiccup on poll #2 must not fail an active backend job
+          throw new BriefReadyApiError({
+            status: 0,
+            code: 'NETWORK_ERROR',
+            message: 'Temporary network blip',
+          })
+        }
+        if (pollCalls === 3) {
+          // Elapsed ticks while backendSynced must advance seconds without overwriting backend stage
+          progress = advancePipelineStageByElapsed(progress, 99)
+          return {
+            job_id: jobId,
+            project_id: projectId,
+            status: 'RUNNING',
+            stage: 'generating_brief',
+            started_at: now,
+            updated_at: now,
+            workspace: null,
+            error_code: null,
+            error_message: null,
+          }
+        }
+        return {
+          job_id: jobId,
+          project_id: projectId,
+          status: 'COMPLETED',
+          stage: 'completed',
+          started_at: now,
+          updated_at: now,
+          workspace: sampleWorkspace,
+          error_code: null,
+          error_message: null,
+        }
+      },
+    }
+
+    const ok = await executeExistingProjectRegeneration({
+      api,
+      projectId: 'proj-job-202',
+      pollIntervalMs: 1,
+      callbacks: {
+        isCurrentAttempt: () => true,
+        startPipelineTimer: () => {},
+        stopPipelineTimer: () => {},
+        onStartGeneration: (initial) => {
+          isGenerating = true
+          progress = initial
+        },
+        onUpdateProgress: (updater) => {
+          progress = updater(progress)
+          if (progress.activeStageId) {
+            observedStages.push(progress.activeStageId)
+          }
+        },
+        onApplyCompletedWorkspace: ({ workspace, nextSection }) => {
+          activeWorkspace = workspace
+          activeSection = nextSection
+        },
+        onFailGeneration: (msg) => {
+          throw new Error(`Unexpected failure callback: ${msg}`)
+        },
+        onFinishGeneration: () => {
+          isGenerating = false
+        },
+      },
+    })
+
+    assert.equal(ok, true)
+    assert.equal(pollCalls, 4)
+    assert.equal(progress.status, 'completed')
+    assert.equal(isGenerating, false)
+    assert.equal(activeWorkspace?.project.id, 'proj-job-202')
+    assert.equal(activeSection, 'results-dashboard')
+    assert.deepEqual(observedStages, [
+      'analyzing_requirements',
+      'identifying_artifacts',
+      'generating_brief',
+    ])
+
+    // Monotonic sync helper ignores backwards jumps while keeping timer elapsedSeconds
+    const synced = syncAnalysisStageFromBackend(
+      { ...createRunningAnalysisProgress({ includeDocumentUploadStages: false }), activeStageId: 'generating_brief' },
+      'analyzing_requirements',
+    )
+    assert.equal(synced.activeStageId, 'generating_brief')
+    assert.equal(synced.backendSynced, true)
+    const elapsedUpdated = advancePipelineStageByElapsed(synced, 42)
+    assert.equal(elapsedUpdated.activeStageId, 'generating_brief')
+    assert.equal(elapsedUpdated.elapsedSeconds, 42)
+  })
+
+  it('surfaces backend job failure cleanly without fake workspace and stops polling on abort', async () => {
+    let progress = createIdleAnalysisProgress()
+    let failMessage: string | null = null
+    let appliedWorkspace = false
+    const now = '2026-12-14T13:30:00Z'
+
+    const failingApi: Pick<
+      GenerationApiAdapter,
+      'generateForProject' | 'startGenerationJob' | 'getGenerationJobStatus'
+    > = {
+      async generateForProject() {
+        throw new Error('unused')
+      },
+      async startGenerationJob(projectId) {
+        return {
+          job_id: 'job-fail-1',
+          project_id: projectId,
+          status: 'RUNNING',
+          stage: 'analyzing_requirements',
+          started_at: now,
+          updated_at: now,
+          workspace: null,
+          error_code: null,
+          error_message: null,
+        }
+      },
+      async getGenerationJobStatus(projectId) {
+        return {
+          job_id: 'job-fail-1',
+          project_id: projectId,
+          status: 'FAILED',
+          stage: 'failed',
+          started_at: now,
+          updated_at: now,
+          workspace: null,
+          error_code: 'SERVICE_UNAVAILABLE',
+          error_message: 'AI analysis provider is temporarily busy. Please retry.',
+        }
+      },
+    }
+
+    const ok = await executeExistingProjectRegeneration({
+      api: failingApi,
+      projectId: 'proj-fail-1',
+      pollIntervalMs: 1,
+      callbacks: {
+        isCurrentAttempt: () => true,
+        startPipelineTimer: () => {},
+        stopPipelineTimer: () => {},
+        onStartGeneration: (initial) => {
+          progress = initial
+        },
+        onUpdateProgress: (updater) => {
+          progress = updater(progress)
+        },
+        onApplyCompletedWorkspace: () => {
+          appliedWorkspace = true
+        },
+        onFailGeneration: (msg) => {
+          failMessage = msg
+        },
+        onFinishGeneration: () => {},
+      },
+    })
+
+    assert.equal(ok, false)
+    assert.equal(appliedWorkspace, false)
+    assert.equal(progress.status, 'failed')
+    assert.match(failMessage ?? '', /temporarily busy/i)
+
+    // Pre-aborted run does not leave error state or complete
+    const controller = new AbortController()
+    controller.abort()
+    let abortedFailCalls = 0
+    const abortedOk = await executeExistingProjectRegeneration({
+      api: failingApi,
+      projectId: 'proj-abort-1',
+      signal: controller.signal,
+      pollIntervalMs: 50,
+      callbacks: {
+        isCurrentAttempt: () => !controller.signal.aborted,
+        startPipelineTimer: () => {},
+        stopPipelineTimer: () => {},
+        onStartGeneration: () => {},
+        onUpdateProgress: () => {},
+        onApplyCompletedWorkspace: () => {
+          appliedWorkspace = true
+        },
+        onFailGeneration: () => {
+          abortedFailCalls += 1
+        },
+        onFinishGeneration: () => {},
+      },
+    })
+    assert.equal(abortedOk, false)
+    assert.equal(abortedFailCalls, 0)
+    assert.equal(appliedWorkspace, false)
   })
 })

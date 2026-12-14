@@ -233,7 +233,8 @@ class TestPipelineOrchestrationUnit:
 
         assert isinstance(result, BriefReadyPipelineResponse)
         assert events[0] == "analysis"
-        assert events[-1] == "deliverables"
+        assert events.index("brief_end") < events.index("deliverables")
+        assert "clarifications_end" in events
         assert both_started.is_set()
         assert len(captured_deliverables_req) == 1
         assert captured_deliverables_req[0].project_brief == brief_obj

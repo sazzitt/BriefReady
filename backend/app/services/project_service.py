@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 import inspect
+import logging
 import re
+import time
 from uuid import UUID
 
 from fastapi import Depends
@@ -73,6 +76,7 @@ from app.services.document_storage import PrivateDocumentStorage
 from app.services.pipeline_service import PipelineService, get_pipeline_service
 
 _INT_PATTERN = re.compile(r"^-?\d+$")
+logger = logging.getLogger(__name__)
 
 
 def _derive_project_title(original_text: str, explicit_title: str | None = None) -> str:
@@ -329,10 +333,19 @@ class ProjectPersistenceService:
         )
         assert updated_project is not None
 
+        resolved_model = getattr(self._pipeline_service, "last_used_model", None)
+        if not (isinstance(resolved_model, str) and resolved_model.strip()):
+            resolver = getattr(self._pipeline_service, "_resolve_active_model_name", None)
+            resolved_model = resolver() if callable(resolver) else None
+        effective_model_name = (
+            resolved_model.strip()
+            if isinstance(resolved_model, str) and resolved_model.strip()
+            else settings.groq_model
+        )
         run = await self._runs_repo.create_run(
             actor,
             project_id=project.id,
-            model_name=settings.groq_model,
+            model_name=effective_model_name,
             analysis=pipeline.analysis,
             connection=connection,
         )
@@ -482,6 +495,8 @@ class ProjectPersistenceService:
         actor: DbActor,
         project_id: UUID,
         payload: ClientRequest | None = None,
+        *,
+        stage_callback: Callable[[str], Awaitable[None] | None] | None = None,
     ) -> ProjectWorkspaceResponse:
         """Re-run AI pipeline on an owned project and save a new versioned snapshot."""
         existing = await self._projects_repo.get_by_id(actor, project_id)
@@ -498,17 +513,15 @@ class ProjectPersistenceService:
             else []
         )
         doc_contexts = self._to_document_analysis_contexts(completed_docs)
-        if doc_contexts:
-            sig = inspect.signature(self._pipeline_service.run_pipeline)
-            if "document_contexts" in sig.parameters:
-                pipeline = await self._pipeline_service.run_pipeline(
-                    effective_request, document_contexts=doc_contexts
-                )
-            else:
-                pipeline = await self._pipeline_service.run_pipeline(effective_request)
-        else:
-            pipeline = await self._pipeline_service.run_pipeline(effective_request)
+        sig = inspect.signature(self._pipeline_service.run_pipeline)
+        run_kwargs: dict[str, object] = {}
+        if doc_contexts and "document_contexts" in sig.parameters:
+            run_kwargs["document_contexts"] = doc_contexts
+        if stage_callback is not None and "stage_callback" in sig.parameters:
+            run_kwargs["stage_callback"] = stage_callback
+        pipeline = await self._pipeline_service.run_pipeline(effective_request, **run_kwargs)
 
+        t_persist = time.perf_counter()
         async with tenant_transaction(
             actor_user_id=actor.user_id,
             claim_token_hash=actor.claim_token_hash,
@@ -528,13 +541,19 @@ class ProjectPersistenceService:
             if refreshed_project is None:
                 raise NotFoundError(message="Project not found.")
 
-            return await self._persist_pipeline_snapshot(
+            workspace = await self._persist_pipeline_snapshot(
                 actor=actor,
                 project=refreshed_project,
                 pipeline=pipeline,
                 used_document_ids=[doc.id for doc in completed_docs],
                 connection=conn,
             )
+        logger.info(
+            "Pipeline persistence completed: project_id=%s duration_ms=%.1f",
+            project_id,
+            (time.perf_counter() - t_persist) * 1000,
+        )
+        return workspace
 
     async def update_project(
         self,

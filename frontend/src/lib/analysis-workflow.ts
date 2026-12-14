@@ -1,3 +1,4 @@
+import { BriefReadyApiError } from '../services/apiClient.ts'
 import type { AnalysisProgressState } from './analysis-progress.ts'
 import {
   applyDocumentUploadProgress,
@@ -6,10 +7,12 @@ import {
   createRunningAnalysisProgress,
   failAnalysisProgress,
   formatAnalysisFailureMessage,
+  syncAnalysisStageFromBackend,
 } from './analysis-progress.ts'
 import type {
   ClientRequest,
   DocumentSummary,
+  GenerationJobStatusResponse,
   ProjectCreateResponse,
   ProjectGenerateResponse,
   ProjectSummary,
@@ -41,6 +44,16 @@ export interface GenerationApiAdapter {
     payload?: ClientRequest,
     signal?: AbortSignal,
   ) => Promise<ProjectWorkspace>
+  startGenerationJob?: (
+    projectId: string,
+    payload?: ClientRequest,
+    signal?: AbortSignal,
+  ) => Promise<GenerationJobStatusResponse>
+  getGenerationJobStatus?: (
+    projectId: string,
+    jobId: string,
+    signal?: AbortSignal,
+  ) => Promise<GenerationJobStatusResponse>
 }
 
 export interface AnalysisWorkflowCallbacks {
@@ -95,6 +108,149 @@ function makeUploadDetail(
   }
 }
 
+const DEFAULT_POLL_INTERVAL_MS = 1500
+const MAX_POLL_DURATION_MS = 240_000
+const MAX_CONSECUTIVE_POLL_ERRORS = 3
+
+function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    return signal?.aborted
+      ? Promise.reject(new DOMException('Request aborted', 'AbortError'))
+      : Promise.resolve()
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Request aborted', 'AbortError'))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('Request aborted', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function isTransientPollError(err: unknown): boolean {
+  if (!(err instanceof BriefReadyApiError)) {
+    return false
+  }
+  return (
+    err.status === 0 ||
+    err.code === 'NETWORK_ERROR' ||
+    err.status === 408 ||
+    err.code === 'REQUEST_TIMEOUT' ||
+    err.status === 502 ||
+    err.status === 503 ||
+    err.status === 504
+  )
+}
+
+function statusFromJobErrorCode(errorCode: string | null): number {
+  switch (errorCode) {
+    case 'RATE_LIMIT_EXCEEDED':
+      return 429
+    case 'AI_PROVIDER_TIMEOUT':
+      return 504
+    case 'AI_PROVIDER_ERROR':
+      return 502
+    case 'SERVICE_UNAVAILABLE':
+      return 503
+    case 'NOT_FOUND':
+      return 404
+    default:
+      return 500
+  }
+}
+
+async function runTrackedProjectGeneration(options: {
+  api: Pick<
+    GenerationApiAdapter,
+    'generateForProject' | 'startGenerationJob' | 'getGenerationJobStatus'
+  >
+  projectId: string
+  payload?: ClientRequest
+  signal?: AbortSignal
+  pollIntervalMs?: number
+  callbacks: Pick<AnalysisWorkflowCallbacks, 'isCurrentAttempt' | 'onUpdateProgress'>
+}): Promise<ProjectWorkspace> {
+  const {
+    api,
+    projectId,
+    payload,
+    signal,
+    pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+    callbacks,
+  } = options
+
+  if (!api.startGenerationJob || !api.getGenerationJobStatus) {
+    return api.generateForProject(projectId, payload, signal)
+  }
+
+  let currentJob = await api.startGenerationJob(projectId, payload, signal)
+  if (!callbacks.isCurrentAttempt() || signal?.aborted) {
+    throw new DOMException('Request aborted', 'AbortError')
+  }
+  callbacks.onUpdateProgress((prev) => syncAnalysisStageFromBackend(prev, currentJob.stage))
+
+  const startedAtMs = Date.now()
+  let consecutivePollErrors = 0
+
+  while (currentJob.status === 'RUNNING') {
+    if (Date.now() - startedAtMs >= MAX_POLL_DURATION_MS) {
+      throw new BriefReadyApiError({
+        status: 408,
+        code: 'REQUEST_TIMEOUT',
+        message: 'The request timed out while waiting for BriefReady API. Please retry.',
+      })
+    }
+    await waitWithAbort(pollIntervalMs, signal)
+    if (!callbacks.isCurrentAttempt() || signal?.aborted) {
+      throw new DOMException('Request aborted', 'AbortError')
+    }
+
+    try {
+      currentJob = await api.getGenerationJobStatus(projectId, currentJob.job_id, signal)
+      consecutivePollErrors = 0
+      if (!callbacks.isCurrentAttempt() || signal?.aborted) {
+        throw new DOMException('Request aborted', 'AbortError')
+      }
+      if (currentJob.status === 'RUNNING') {
+        callbacks.onUpdateProgress((prev) => syncAnalysisStageFromBackend(prev, currentJob.stage))
+      }
+    } catch (pollErr) {
+      if (isAbortLikeError(pollErr, signal) || !callbacks.isCurrentAttempt()) {
+        throw pollErr
+      }
+      if (
+        isTransientPollError(pollErr) &&
+        consecutivePollErrors < MAX_CONSECUTIVE_POLL_ERRORS
+      ) {
+        consecutivePollErrors += 1
+        continue
+      }
+      throw pollErr
+    }
+  }
+
+  if (currentJob.status === 'FAILED') {
+    throw new BriefReadyApiError({
+      status: statusFromJobErrorCode(currentJob.error_code),
+      code: currentJob.error_code ?? 'INTERNAL_SERVER_ERROR',
+      message: currentJob.error_message || 'Failed to generate project workspace.',
+    })
+  }
+
+  if (!currentJob.workspace || !currentJob.workspace.project) {
+    throw new Error('Generation completed without a valid workspace payload.')
+  }
+  return currentJob.workspace
+}
+
 /**
  * Runs create/upload/generate or existing-project regeneration with strict
  * attempt-token cancellation guards so HTTP 201 completion always stops timers,
@@ -105,9 +261,10 @@ export async function executeNewProjectGeneration(options: {
   payload: ClientRequest
   stagedFiles?: File[]
   signal?: AbortSignal
+  pollIntervalMs?: number
   callbacks: AnalysisWorkflowCallbacks
 }): Promise<boolean> {
-  const { api, payload, stagedFiles = [], signal, callbacks } = options
+  const { api, payload, stagedFiles = [], signal, pollIntervalMs, callbacks } = options
   const hasFiles = stagedFiles.length > 0
 
   callbacks.onStartGeneration(
@@ -210,11 +367,14 @@ export async function executeNewProjectGeneration(options: {
 
     callbacks.onUpdateProgress((prev) => beginPipelineAnalysisStage(prev))
     callbacks.startPipelineTimer()
-    const generatedWorkspace = await api.generateForProject(
-      created.project.id,
+    const generatedWorkspace = await runTrackedProjectGeneration({
+      api,
+      projectId: created.project.id,
       payload,
       signal,
-    )
+      pollIntervalMs,
+      callbacks,
+    })
     if (!callbacks.isCurrentAttempt()) {
       return false
     }
@@ -272,10 +432,14 @@ export async function executeNewProjectGeneration(options: {
 
 /** Re-runs AI generation on an existing project using identical completion guards. */
 export async function executeExistingProjectRegeneration(options: {
-  api: Pick<GenerationApiAdapter, 'generateForProject'>
+  api: Pick<
+    GenerationApiAdapter,
+    'generateForProject' | 'startGenerationJob' | 'getGenerationJobStatus'
+  >
   projectId: string
   payload?: ClientRequest
   signal?: AbortSignal
+  pollIntervalMs?: number
   callbacks: Pick<
     AnalysisWorkflowCallbacks,
     | 'isCurrentAttempt'
@@ -288,7 +452,7 @@ export async function executeExistingProjectRegeneration(options: {
     | 'onFinishGeneration'
   >
 }): Promise<boolean> {
-  const { api, projectId, payload, signal, callbacks } = options
+  const { api, projectId, payload, signal, pollIntervalMs, callbacks } = options
   callbacks.onStartGeneration(
     createRunningAnalysisProgress({
       includeDocumentUploadStages: false,
@@ -296,7 +460,14 @@ export async function executeExistingProjectRegeneration(options: {
   )
   callbacks.startPipelineTimer()
   try {
-    const updated = await api.generateForProject(projectId, payload, signal)
+    const updated = await runTrackedProjectGeneration({
+      api,
+      projectId,
+      payload,
+      signal,
+      pollIntervalMs,
+      callbacks,
+    })
     if (!callbacks.isCurrentAttempt()) {
       return false
     }

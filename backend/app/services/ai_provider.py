@@ -39,7 +39,13 @@ class FailoverAIAnalyzer:
         self._fallback = fallback
         self._primary_name = primary_name
         self._fallback_name = fallback_name
+        self._last_used_model: str = getattr(primary, "model_name", primary_name)
         self._closed = False
+
+    @property
+    def model_name(self) -> str:
+        """Return the model identifier most recently used by this failover analyzer."""
+        return self._last_used_model
 
     @property
     def is_closed(self) -> bool:
@@ -67,7 +73,9 @@ class FailoverAIAnalyzer:
             )
         try:
             method = getattr(self._primary, fn_name)
-            return await method(*args, **kwargs)
+            result = await method(*args, **kwargs)
+            self._last_used_model = getattr(self._primary, "model_name", self._primary_name)
+            return result
         except (RateLimitExceededError, ServiceUnavailableError, AIProviderTimeoutError) as exc:
             if self._fallback is None or self._fallback.is_closed:
                 raise
@@ -79,7 +87,9 @@ class FailoverAIAnalyzer:
                 operation,
             )
             fallback_method = getattr(self._fallback, fn_name)
-            return await fallback_method(*args, **kwargs)
+            result = await fallback_method(*args, **kwargs)
+            self._last_used_model = getattr(self._fallback, "model_name", self._fallback_name)
+            return result
 
     async def analyze_request(
         self,
