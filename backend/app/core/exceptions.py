@@ -1,11 +1,15 @@
 """Application exceptions and FastAPI exception handlers."""
 
+import logging
+
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.schemas.error import ErrorDetail, ErrorResponse
+
+logger = logging.getLogger(__name__)
 
 
 class AppException(Exception):
@@ -236,3 +240,44 @@ def register_exception_handlers(app: FastAPI) -> None:
             code=f"HTTP_{exc.status_code}",
             message=message,
         )
+
+
+class UnhandledExceptionJSONMiddleware:
+    """Catch unexpected non-AppException errors *inside* CORSMiddleware.
+
+    Starlette routes `@app.exception_handler(Exception)` to ServerErrorMiddleware
+    outside CORSMiddleware, which strips Access-Control-Allow-Origin headers on 500s.
+    """
+
+    def __init__(self, app: object) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: object, send: object) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)  # type: ignore[misc]
+            return
+
+        response_started = False
+
+        async def _guarded_send(message: dict) -> None:
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)  # type: ignore[misc]
+
+        try:
+            await self.app(scope, receive, _guarded_send)  # type: ignore[misc]
+        except Exception as exc:
+            if response_started:
+                raise
+            logger.error(
+                "Unhandled application error: error_type=%s path=%s",
+                type(exc).__name__,
+                scope.get("path", ""),
+            )
+            response = _error_json_response(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                code="INTERNAL_SERVER_ERROR",
+                message="An unexpected server error occurred. Please try again.",
+            )
+            await response(scope, receive, send)  # type: ignore[arg-type]

@@ -3,6 +3,7 @@ import { useBriefReadyApi } from '@/hooks/useBriefReadyApi'
 import {
   buildShareInviteUrl,
   formatClientReviewError,
+  resolveOwnerReviewLoadResults,
 } from '@/lib/client-review-helpers'
 import type {
   ApprovalStatus,
@@ -101,28 +102,57 @@ export function useProjectClientReview({
       setIsLoading(true)
       setLoadErrorState((prev) => (prev?.projectId === targetProjectId ? null : prev))
       try {
-        const [linksResp, reviewsResp, commentsResp, clarificationReqResp] = await Promise.all([
-          api.listShareLinks(targetProjectId, signal),
-          api.listProjectReviews(
-            targetProjectId,
-            { limit: REVIEWS_PAGE_SIZE, offset: 0 },
-            signal,
-          ),
-          api.listProjectComments(targetProjectId, undefined, signal),
-          api.listProjectClarificationRequests(targetProjectId, undefined, signal),
-        ])
+        const [linksResult, reviewsResult, commentsResult, clarificationReqResult] =
+          await Promise.allSettled([
+            api.listShareLinks(targetProjectId, signal),
+            api.listProjectReviews(
+              targetProjectId,
+              { limit: REVIEWS_PAGE_SIZE, offset: 0 },
+              signal,
+            ),
+            api.listProjectComments(targetProjectId, undefined, signal),
+            api.listProjectClarificationRequests(targetProjectId, undefined, signal),
+          ])
+
+        const settledResults = [linksResult, reviewsResult, commentsResult, clarificationReqResult]
+        const wasAborted =
+          signal?.aborted ||
+          settledResults.some(
+            (res) =>
+              res.status === 'rejected' &&
+              res.reason instanceof DOMException &&
+              res.reason.name === 'AbortError',
+          )
+        if (wasAborted) {
+          return
+        }
+
+        const resolved = resolveOwnerReviewLoadResults(
+          linksResult,
+          reviewsResult,
+          commentsResult,
+          clarificationReqResult,
+        )
+
         setScopedData({
           projectId: targetProjectId,
-          shareLinks: linksResp.items,
-          reviews: reviewsResp.items,
-          totalReviews: reviewsResp.total,
-          hasMoreReviews: reviewsResp.has_more,
-          approvalStatus: reviewsResp.approval_status,
-          comments: commentsResp.items,
-          unreadClientCommentCount: commentsResp.unread_client_count,
-          clarificationRequests: clarificationReqResp.items,
+          shareLinks: resolved.shareLinks,
+          reviews: resolved.reviews,
+          totalReviews: resolved.totalReviews,
+          hasMoreReviews: resolved.hasMoreReviews,
+          approvalStatus: resolved.approvalStatus,
+          comments: resolved.comments,
+          unreadClientCommentCount: resolved.unreadClientCommentCount,
+          clarificationRequests: resolved.clarificationRequests,
         })
-        onApprovalStatusChange?.(reviewsResp.approval_status)
+        onApprovalStatusChange?.(resolved.approvalStatus)
+
+        if (resolved.partialErrorMessage !== null) {
+          setLoadErrorState({
+            projectId: targetProjectId,
+            message: resolved.partialErrorMessage,
+          })
+        }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return

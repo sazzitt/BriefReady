@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 
+from app.core.exceptions import ServiceUnavailableError
 from app.db.context import share_transaction, validate_share_token_hash
 from app.repositories._base import DbActor, decode_jsonb, decode_str_list, scoped_connection
 from app.repositories.models import (
@@ -37,6 +39,23 @@ _OWNER_REVIEW_COLUMNS = (
     "id, project_id, project_brief_id, share_link_id, brief_version, "
     "decision, reviewer_name, reviewer_email, feedback, created_at"
 )
+_CLIENT_COLLAB_MIGRATION_MESSAGE = (
+    "Client comment threads and clarification requests are temporarily unavailable "
+    "while database migration 20261213180000_client_collaboration_enhancements.sql is pending."
+)
+
+
+@asynccontextmanager
+async def _collaboration_schema_guard(conn: Any) -> AsyncIterator[None]:
+    """Use a savepoint so missing collaboration tables/RPCs map cleanly to HTTP 503."""
+    try:
+        if hasattr(conn, "transaction"):
+            async with conn.transaction():
+                yield
+        else:
+            yield
+    except (asyncpg.UndefinedTableError, asyncpg.UndefinedFunctionError) as exc:
+        raise ServiceUnavailableError(message=_CLIENT_COLLAB_MIGRATION_MESSAGE) from exc
 
 
 def _row_to_share_link(row: Mapping[str, Any]) -> ProjectShareLinkRecord:
@@ -497,64 +516,65 @@ class ClientReviewRepository:
     ) -> tuple[list[ProjectCommentRecord], int]:
         """List chronological comments for an owned project plus unread client count."""
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
-            if share_link_id is None:
-                rows = await conn.fetch(
+            async with _collaboration_schema_guard(conn):
+                if share_link_id is None:
+                    rows = await conn.fetch(
+                        """
+                        SELECT
+                            c.id,
+                            c.project_id,
+                            c.share_link_id,
+                            sl.label AS share_link_label,
+                            c.parent_comment_id,
+                            c.author_role,
+                            c.author_name,
+                            c.body,
+                            c.owner_read_at,
+                            c.created_at
+                        FROM public.project_comments AS c
+                        JOIN public.project_share_links AS sl
+                          ON sl.project_id = c.project_id
+                         AND sl.id = c.share_link_id
+                        WHERE c.project_id = $1
+                        ORDER BY c.created_at ASC, c.id ASC
+                        """.strip(),
+                        project_id,
+                    )
+                else:
+                    rows = await conn.fetch(
+                        """
+                        SELECT
+                            c.id,
+                            c.project_id,
+                            c.share_link_id,
+                            sl.label AS share_link_label,
+                            c.parent_comment_id,
+                            c.author_role,
+                            c.author_name,
+                            c.body,
+                            c.owner_read_at,
+                            c.created_at
+                        FROM public.project_comments AS c
+                        JOIN public.project_share_links AS sl
+                          ON sl.project_id = c.project_id
+                         AND sl.id = c.share_link_id
+                        WHERE c.project_id = $1
+                          AND c.share_link_id = $2
+                        ORDER BY c.created_at ASC, c.id ASC
+                        """.strip(),
+                        project_id,
+                        share_link_id,
+                    )
+                unread_count = await conn.fetchval(
                     """
-                    SELECT
-                        c.id,
-                        c.project_id,
-                        c.share_link_id,
-                        sl.label AS share_link_label,
-                        c.parent_comment_id,
-                        c.author_role,
-                        c.author_name,
-                        c.body,
-                        c.owner_read_at,
-                        c.created_at
-                    FROM public.project_comments AS c
-                    JOIN public.project_share_links AS sl
-                      ON sl.project_id = c.project_id
-                     AND sl.id = c.share_link_id
-                    WHERE c.project_id = $1
-                    ORDER BY c.created_at ASC, c.id ASC
+                    SELECT COUNT(*)
+                    FROM public.project_comments
+                    WHERE project_id = $1
+                      AND author_role = 'CLIENT'
+                      AND owner_read_at IS NULL
                     """.strip(),
                     project_id,
                 )
-            else:
-                rows = await conn.fetch(
-                    """
-                    SELECT
-                        c.id,
-                        c.project_id,
-                        c.share_link_id,
-                        sl.label AS share_link_label,
-                        c.parent_comment_id,
-                        c.author_role,
-                        c.author_name,
-                        c.body,
-                        c.owner_read_at,
-                        c.created_at
-                    FROM public.project_comments AS c
-                    JOIN public.project_share_links AS sl
-                      ON sl.project_id = c.project_id
-                     AND sl.id = c.share_link_id
-                    WHERE c.project_id = $1
-                      AND c.share_link_id = $2
-                    ORDER BY c.created_at ASC, c.id ASC
-                    """.strip(),
-                    project_id,
-                    share_link_id,
-                )
-            unread_count = await conn.fetchval(
-                """
-                SELECT COUNT(*)
-                FROM public.project_comments
-                WHERE project_id = $1
-                  AND author_role = 'CLIENT'
-                  AND owner_read_at IS NULL
-                """.strip(),
-                project_id,
-            )
         return [_row_to_owner_comment(row) for row in rows], int(unread_count or 0)
 
     async def get_comment_for_owner(
@@ -567,29 +587,30 @@ class ClientReviewRepository:
     ) -> ProjectCommentRecord | None:
         """Fetch one comment owned by the active project actor."""
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
-            row = await conn.fetchrow(
-                """
-                SELECT
-                    c.id,
-                    c.project_id,
-                    c.share_link_id,
-                    sl.label AS share_link_label,
-                    c.parent_comment_id,
-                    c.author_role,
-                    c.author_name,
-                    c.body,
-                    c.owner_read_at,
-                    c.created_at
-                FROM public.project_comments AS c
-                JOIN public.project_share_links AS sl
-                  ON sl.project_id = c.project_id
-                 AND sl.id = c.share_link_id
-                WHERE c.project_id = $1
-                  AND c.id = $2
-                """.strip(),
-                project_id,
-                comment_id,
-            )
+            async with _collaboration_schema_guard(conn):
+                row = await conn.fetchrow(
+                    """
+                    SELECT
+                        c.id,
+                        c.project_id,
+                        c.share_link_id,
+                        sl.label AS share_link_label,
+                        c.parent_comment_id,
+                        c.author_role,
+                        c.author_name,
+                        c.body,
+                        c.owner_read_at,
+                        c.created_at
+                    FROM public.project_comments AS c
+                    JOIN public.project_share_links AS sl
+                      ON sl.project_id = c.project_id
+                     AND sl.id = c.share_link_id
+                    WHERE c.project_id = $1
+                      AND c.id = $2
+                    """.strip(),
+                    project_id,
+                    comment_id,
+                )
         return _row_to_owner_comment(row) if row is not None else None
 
     async def create_owner_comment(
@@ -605,51 +626,52 @@ class ClientReviewRepository:
     ) -> ProjectCommentRecord:
         """Insert an OWNER comment or reply under strict Strategy B tenant RLS."""
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
-            row = await conn.fetchrow(
-                """
-                WITH inserted AS (
-                    INSERT INTO public.project_comments (
-                        project_id,
-                        share_link_id,
-                        parent_comment_id,
-                        author_role,
-                        author_name,
-                        body
+            async with _collaboration_schema_guard(conn):
+                row = await conn.fetchrow(
+                    """
+                    WITH inserted AS (
+                        INSERT INTO public.project_comments (
+                            project_id,
+                            share_link_id,
+                            parent_comment_id,
+                            author_role,
+                            author_name,
+                            body
+                        )
+                        VALUES ($1, $2, $3, 'OWNER', $4, $5)
+                        RETURNING
+                            id,
+                            project_id,
+                            share_link_id,
+                            parent_comment_id,
+                            author_role,
+                            author_name,
+                            body,
+                            owner_read_at,
+                            created_at
                     )
-                    VALUES ($1, $2, $3, 'OWNER', $4, $5)
-                    RETURNING
-                        id,
-                        project_id,
-                        share_link_id,
-                        parent_comment_id,
-                        author_role,
-                        author_name,
-                        body,
-                        owner_read_at,
-                        created_at
+                    SELECT
+                        i.id,
+                        i.project_id,
+                        i.share_link_id,
+                        sl.label AS share_link_label,
+                        i.parent_comment_id,
+                        i.author_role,
+                        i.author_name,
+                        i.body,
+                        i.owner_read_at,
+                        i.created_at
+                    FROM inserted AS i
+                    JOIN public.project_share_links AS sl
+                      ON sl.project_id = i.project_id
+                     AND sl.id = i.share_link_id
+                    """.strip(),
+                    project_id,
+                    share_link_id,
+                    parent_comment_id,
+                    author_name,
+                    body,
                 )
-                SELECT
-                    i.id,
-                    i.project_id,
-                    i.share_link_id,
-                    sl.label AS share_link_label,
-                    i.parent_comment_id,
-                    i.author_role,
-                    i.author_name,
-                    i.body,
-                    i.owner_read_at,
-                    i.created_at
-                FROM inserted AS i
-                JOIN public.project_share_links AS sl
-                  ON sl.project_id = i.project_id
-                 AND sl.id = i.share_link_id
-                """.strip(),
-                project_id,
-                share_link_id,
-                parent_comment_id,
-                author_name,
-                body,
-            )
         assert row is not None
         return _row_to_owner_comment(row)
 
@@ -663,48 +685,49 @@ class ClientReviewRepository:
     ) -> tuple[int, int]:
         """Mark unread CLIENT comments as read and return (marked_count, remaining_unread)."""
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
-            if share_link_id is None:
-                marked = await conn.fetchval(
-                    """
-                    WITH updated AS (
-                        UPDATE public.project_comments
-                        SET owner_read_at = now()
-                        WHERE project_id = $1
-                          AND author_role = 'CLIENT'
-                          AND owner_read_at IS NULL
-                        RETURNING id
+            async with _collaboration_schema_guard(conn):
+                if share_link_id is None:
+                    marked = await conn.fetchval(
+                        """
+                        WITH updated AS (
+                            UPDATE public.project_comments
+                            SET owner_read_at = now()
+                            WHERE project_id = $1
+                              AND author_role = 'CLIENT'
+                              AND owner_read_at IS NULL
+                            RETURNING id
+                        )
+                        SELECT COUNT(*) FROM updated
+                        """.strip(),
+                        project_id,
                     )
-                    SELECT COUNT(*) FROM updated
+                else:
+                    marked = await conn.fetchval(
+                        """
+                        WITH updated AS (
+                            UPDATE public.project_comments
+                            SET owner_read_at = now()
+                            WHERE project_id = $1
+                              AND share_link_id = $2
+                              AND author_role = 'CLIENT'
+                              AND owner_read_at IS NULL
+                            RETURNING id
+                        )
+                        SELECT COUNT(*) FROM updated
+                        """.strip(),
+                        project_id,
+                        share_link_id,
+                    )
+                remaining = await conn.fetchval(
+                    """
+                    SELECT COUNT(*)
+                    FROM public.project_comments
+                    WHERE project_id = $1
+                      AND author_role = 'CLIENT'
+                      AND owner_read_at IS NULL
                     """.strip(),
                     project_id,
                 )
-            else:
-                marked = await conn.fetchval(
-                    """
-                    WITH updated AS (
-                        UPDATE public.project_comments
-                        SET owner_read_at = now()
-                        WHERE project_id = $1
-                          AND share_link_id = $2
-                          AND author_role = 'CLIENT'
-                          AND owner_read_at IS NULL
-                        RETURNING id
-                    )
-                    SELECT COUNT(*) FROM updated
-                    """.strip(),
-                    project_id,
-                    share_link_id,
-                )
-            remaining = await conn.fetchval(
-                """
-                SELECT COUNT(*)
-                FROM public.project_comments
-                WHERE project_id = $1
-                  AND author_role = 'CLIENT'
-                  AND owner_read_at IS NULL
-                """.strip(),
-                project_id,
-            )
         return int(marked or 0), int(remaining or 0)
 
     async def list_clarification_requests_for_owner(
@@ -717,60 +740,61 @@ class ClientReviewRepository:
     ) -> list[ClientClarificationRequestRecord]:
         """List client-initiated clarification requests for an owned project newest first."""
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
-            if status is None:
-                rows = await conn.fetch(
-                    """
-                    SELECT
-                        cr.id,
-                        cr.project_id,
-                        cr.share_link_id,
-                        sl.label AS share_link_label,
-                        cr.requester_name,
-                        cr.question,
-                        cr.context_note,
-                        cr.status,
-                        cr.owner_response,
-                        cr.responded_at,
-                        cr.resolved_at,
-                        cr.created_at,
-                        cr.updated_at
-                    FROM public.client_clarification_requests AS cr
-                    JOIN public.project_share_links AS sl
-                      ON sl.project_id = cr.project_id
-                     AND sl.id = cr.share_link_id
-                    WHERE cr.project_id = $1
-                    ORDER BY cr.created_at DESC, cr.id DESC
-                    """.strip(),
-                    project_id,
-                )
-            else:
-                rows = await conn.fetch(
-                    """
-                    SELECT
-                        cr.id,
-                        cr.project_id,
-                        cr.share_link_id,
-                        sl.label AS share_link_label,
-                        cr.requester_name,
-                        cr.question,
-                        cr.context_note,
-                        cr.status,
-                        cr.owner_response,
-                        cr.responded_at,
-                        cr.resolved_at,
-                        cr.created_at,
-                        cr.updated_at
-                    FROM public.client_clarification_requests AS cr
-                    JOIN public.project_share_links AS sl
-                      ON sl.project_id = cr.project_id
-                     AND sl.id = cr.share_link_id
-                    WHERE cr.project_id = $1
-                      AND cr.status = $2
-                    ORDER BY cr.created_at DESC, cr.id DESC
-                    """.strip(),
-                    project_id,
-                    status,
-                )
+            async with _collaboration_schema_guard(conn):
+                if status is None:
+                    rows = await conn.fetch(
+                        """
+                        SELECT
+                            cr.id,
+                            cr.project_id,
+                            cr.share_link_id,
+                            sl.label AS share_link_label,
+                            cr.requester_name,
+                            cr.question,
+                            cr.context_note,
+                            cr.status,
+                            cr.owner_response,
+                            cr.responded_at,
+                            cr.resolved_at,
+                            cr.created_at,
+                            cr.updated_at
+                        FROM public.client_clarification_requests AS cr
+                        JOIN public.project_share_links AS sl
+                          ON sl.project_id = cr.project_id
+                         AND sl.id = cr.share_link_id
+                        WHERE cr.project_id = $1
+                        ORDER BY cr.created_at DESC, cr.id DESC
+                        """.strip(),
+                        project_id,
+                    )
+                else:
+                    rows = await conn.fetch(
+                        """
+                        SELECT
+                            cr.id,
+                            cr.project_id,
+                            cr.share_link_id,
+                            sl.label AS share_link_label,
+                            cr.requester_name,
+                            cr.question,
+                            cr.context_note,
+                            cr.status,
+                            cr.owner_response,
+                            cr.responded_at,
+                            cr.resolved_at,
+                            cr.created_at,
+                            cr.updated_at
+                        FROM public.client_clarification_requests AS cr
+                        JOIN public.project_share_links AS sl
+                          ON sl.project_id = cr.project_id
+                         AND sl.id = cr.share_link_id
+                        WHERE cr.project_id = $1
+                          AND cr.status = $2
+                        ORDER BY cr.created_at DESC, cr.id DESC
+                        """.strip(),
+                        project_id,
+                        status,
+                    )
         return [_row_to_owner_clarification_request(row) for row in rows]
 
     async def get_clarification_request_for_owner(
@@ -783,32 +807,33 @@ class ClientReviewRepository:
     ) -> ClientClarificationRequestRecord | None:
         """Fetch a single client clarification request owned by the active actor."""
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
-            row = await conn.fetchrow(
-                """
-                SELECT
-                    cr.id,
-                    cr.project_id,
-                    cr.share_link_id,
-                    sl.label AS share_link_label,
-                    cr.requester_name,
-                    cr.question,
-                    cr.context_note,
-                    cr.status,
-                    cr.owner_response,
-                    cr.responded_at,
-                    cr.resolved_at,
-                    cr.created_at,
-                    cr.updated_at
-                FROM public.client_clarification_requests AS cr
-                JOIN public.project_share_links AS sl
-                  ON sl.project_id = cr.project_id
-                 AND sl.id = cr.share_link_id
-                WHERE cr.project_id = $1
-                  AND cr.id = $2
-                """.strip(),
-                project_id,
-                request_id,
-            )
+            async with _collaboration_schema_guard(conn):
+                row = await conn.fetchrow(
+                    """
+                    SELECT
+                        cr.id,
+                        cr.project_id,
+                        cr.share_link_id,
+                        sl.label AS share_link_label,
+                        cr.requester_name,
+                        cr.question,
+                        cr.context_note,
+                        cr.status,
+                        cr.owner_response,
+                        cr.responded_at,
+                        cr.resolved_at,
+                        cr.created_at,
+                        cr.updated_at
+                    FROM public.client_clarification_requests AS cr
+                    JOIN public.project_share_links AS sl
+                      ON sl.project_id = cr.project_id
+                     AND sl.id = cr.share_link_id
+                    WHERE cr.project_id = $1
+                      AND cr.id = $2
+                    """.strip(),
+                    project_id,
+                    request_id,
+                )
         return _row_to_owner_clarification_request(row) if row is not None else None
 
     async def update_clarification_request_for_owner(
@@ -823,52 +848,53 @@ class ClientReviewRepository:
     ) -> ClientClarificationRequestRecord | None:
         """Update response/status on one client clarification request under owner RLS."""
         async with scoped_connection(actor, connection=connection, pool=self._pool) as conn:
-            row = await conn.fetchrow(
-                """
-                WITH updated AS (
-                    UPDATE public.client_clarification_requests
-                    SET status = $1,
-                        owner_response = $2
-                    WHERE project_id = $3
-                      AND id = $4
-                    RETURNING
-                        id,
-                        project_id,
-                        share_link_id,
-                        requester_name,
-                        question,
-                        context_note,
-                        status,
-                        owner_response,
-                        responded_at,
-                        resolved_at,
-                        created_at,
-                        updated_at
+            async with _collaboration_schema_guard(conn):
+                row = await conn.fetchrow(
+                    """
+                    WITH updated AS (
+                        UPDATE public.client_clarification_requests
+                        SET status = $1,
+                            owner_response = $2
+                        WHERE project_id = $3
+                          AND id = $4
+                        RETURNING
+                            id,
+                            project_id,
+                            share_link_id,
+                            requester_name,
+                            question,
+                            context_note,
+                            status,
+                            owner_response,
+                            responded_at,
+                            resolved_at,
+                            created_at,
+                            updated_at
+                    )
+                    SELECT
+                        u.id,
+                        u.project_id,
+                        u.share_link_id,
+                        sl.label AS share_link_label,
+                        u.requester_name,
+                        u.question,
+                        u.context_note,
+                        u.status,
+                        u.owner_response,
+                        u.responded_at,
+                        u.resolved_at,
+                        u.created_at,
+                        u.updated_at
+                    FROM updated AS u
+                    JOIN public.project_share_links AS sl
+                      ON sl.project_id = u.project_id
+                     AND sl.id = u.share_link_id
+                    """.strip(),
+                    status,
+                    owner_response,
+                    project_id,
+                    request_id,
                 )
-                SELECT
-                    u.id,
-                    u.project_id,
-                    u.share_link_id,
-                    sl.label AS share_link_label,
-                    u.requester_name,
-                    u.question,
-                    u.context_note,
-                    u.status,
-                    u.owner_response,
-                    u.responded_at,
-                    u.resolved_at,
-                    u.created_at,
-                    u.updated_at
-                FROM updated AS u
-                JOIN public.project_share_links AS sl
-                  ON sl.project_id = u.project_id
-                 AND sl.id = u.share_link_id
-                """.strip(),
-                status,
-                owner_response,
-                project_id,
-                request_id,
-            )
         return _row_to_owner_clarification_request(row) if row is not None else None
 
     # ------------------------------------------------------------------
@@ -887,10 +913,12 @@ class ClientReviewRepository:
             "FROM public.list_shared_comments()"
         )
         if connection is not None:
-            rows = await connection.fetch(query)
+            async with _collaboration_schema_guard(connection):
+                rows = await connection.fetch(query)
         else:
             async with share_transaction(share_token_hash, pool=self._pool) as conn:
-                rows = await conn.fetch(query)
+                async with _collaboration_schema_guard(conn):
+                    rows = await conn.fetch(query)
         return [_row_to_shared_comment(row) for row in rows]
 
     async def create_shared_comment(
@@ -908,10 +936,12 @@ class ClientReviewRepository:
             "FROM public.create_shared_comment($1, $2, $3)"
         )
         if connection is not None:
-            row = await connection.fetchrow(query, author_name, body, parent_comment_id)
+            async with _collaboration_schema_guard(connection):
+                row = await connection.fetchrow(query, author_name, body, parent_comment_id)
         else:
             async with share_transaction(share_token_hash, pool=self._pool) as conn:
-                row = await conn.fetchrow(query, author_name, body, parent_comment_id)
+                async with _collaboration_schema_guard(conn):
+                    row = await conn.fetchrow(query, author_name, body, parent_comment_id)
         return _row_to_shared_comment(row) if row is not None else None
 
     async def list_shared_clarification_requests(
@@ -927,10 +957,12 @@ class ClientReviewRepository:
             "FROM public.list_shared_clarification_requests()"
         )
         if connection is not None:
-            rows = await connection.fetch(query)
+            async with _collaboration_schema_guard(connection):
+                rows = await connection.fetch(query)
         else:
             async with share_transaction(share_token_hash, pool=self._pool) as conn:
-                rows = await conn.fetch(query)
+                async with _collaboration_schema_guard(conn):
+                    rows = await conn.fetch(query)
         return [_row_to_shared_clarification_request(row) for row in rows]
 
     async def create_shared_clarification_request(
@@ -949,10 +981,12 @@ class ClientReviewRepository:
             "FROM public.create_shared_clarification_request($1, $2, $3)"
         )
         if connection is not None:
-            row = await connection.fetchrow(query, requester_name, question, context_note)
+            async with _collaboration_schema_guard(connection):
+                row = await connection.fetchrow(query, requester_name, question, context_note)
         else:
             async with share_transaction(share_token_hash, pool=self._pool) as conn:
-                row = await conn.fetchrow(query, requester_name, question, context_note)
+                async with _collaboration_schema_guard(conn):
+                    row = await conn.fetchrow(query, requester_name, question, context_note)
         return _row_to_shared_clarification_request(row) if row is not None else None
 
     async def get_shared_workspace_bundle(
@@ -962,7 +996,7 @@ class ClientReviewRepository:
         connection: asyncpg.Connection | None = None,
     ) -> dict[str, Any] | None:
         """Fetch the complete sanitized client review bundle in ONE SQL round trip."""
-        query = """
+        full_query = """
         SELECT pg_catalog.json_build_object(
             'context', (
                 SELECT pg_catalog.row_to_json(c)
@@ -1004,11 +1038,49 @@ class ClientReviewRepository:
             )
         )
         """.strip()
+        legacy_query = """
+        SELECT pg_catalog.json_build_object(
+            'context', (
+                SELECT pg_catalog.row_to_json(c)
+                FROM public.get_shared_project_context() AS c
+                LIMIT 1
+            ),
+            'brief', (
+                SELECT pg_catalog.row_to_json(b)
+                FROM public.get_shared_current_brief() AS b
+                LIMIT 1
+            ),
+            'clarifications', COALESCE(
+                (
+                    SELECT pg_catalog.json_agg(pg_catalog.row_to_json(q))
+                    FROM public.list_shared_clarifications() AS q
+                ),
+                '[]'::json
+            ),
+            'reviews', COALESCE(
+                (
+                    SELECT pg_catalog.json_agg(pg_catalog.row_to_json(r))
+                    FROM public.list_shared_brief_reviews() AS r
+                ),
+                '[]'::json
+            ),
+            'comments', '[]'::json,
+            'clarification_requests', '[]'::json
+        )
+        """.strip()
+
+        async def _execute_bundle(conn: asyncpg.Connection) -> Any:
+            try:
+                async with _collaboration_schema_guard(conn):
+                    return await conn.fetchval(full_query)
+            except ServiceUnavailableError:
+                return await conn.fetchval(legacy_query)
+
         if connection is not None:
-            raw = await connection.fetchval(query)
+            raw = await _execute_bundle(connection)
         else:
             async with share_transaction(share_token_hash, pool=self._pool) as conn:
-                raw = await conn.fetchval(query)
+                raw = await _execute_bundle(conn)
         bundle = decode_jsonb(raw, expected_type=dict)
         ctx_raw = bundle.get("context")
         if not isinstance(ctx_raw, dict):

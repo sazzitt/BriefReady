@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes.health import router as health_router
 from app.api.v1.router import api_v1_router
 from app.core.config import Settings, settings
-from app.core.exceptions import register_exception_handlers
+from app.core.exceptions import UnhandledExceptionJSONMiddleware, register_exception_handlers
 from app.db.pool import close_db_pool, init_db_pool
 from app.services.analysis_service import close_analysis_resources
 
@@ -63,6 +63,7 @@ def create_application(app_settings: Settings | None = None) -> FastAPI:
         lifespan=_build_lifespan(resolved_settings),
     )
 
+    application.add_middleware(UnhandledExceptionJSONMiddleware)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_allowed_origins,

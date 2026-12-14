@@ -2,8 +2,16 @@ import { BriefReadyApiError } from '../services/apiClient.ts'
 import type {
   ApprovalStatus,
   ClientClarificationStatus,
+  OwnerBriefReviewItem,
+  OwnerClarificationRequestItem,
+  OwnerClarificationRequestListResponse,
+  OwnerCommentItem,
+  OwnerCommentListResponse,
+  OwnerReviewListResponse,
   ReviewDecision,
+  ShareLinkListResponse,
   ShareLinkStatus,
+  ShareLinkSummary,
 } from '../types/briefready.ts'
 
 const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
@@ -353,4 +361,71 @@ export function formatClientReviewError(
     return err.message
   }
   return fallback
+}
+
+export interface OwnerReviewResolvedLoad {
+  shareLinks: ShareLinkSummary[]
+  reviews: OwnerBriefReviewItem[]
+  totalReviews: number
+  hasMoreReviews: boolean
+  approvalStatus: ApprovalStatus
+  comments: OwnerCommentItem[]
+  unreadClientCommentCount: number
+  clarificationRequests: OwnerClarificationRequestItem[]
+  partialErrorMessage: string | null
+}
+
+/**
+ * Resolves settled owner review fetches so share links and approvals still render
+ * cleanly even if optional collaboration endpoints return an error (e.g. 503).
+ */
+export function resolveOwnerReviewLoadResults(
+  linksResult: PromiseSettledResult<ShareLinkListResponse>,
+  reviewsResult: PromiseSettledResult<OwnerReviewListResponse>,
+  commentsResult: PromiseSettledResult<OwnerCommentListResponse>,
+  clarificationReqResult: PromiseSettledResult<OwnerClarificationRequestListResponse>,
+): OwnerReviewResolvedLoad {
+  if (linksResult.status === 'rejected') {
+    throw linksResult.reason
+  }
+  if (reviewsResult.status === 'rejected') {
+    throw reviewsResult.reason
+  }
+
+  const linksResp = linksResult.value
+  const reviewsResp = reviewsResult.value
+  const commentsResp =
+    commentsResult.status === 'fulfilled'
+      ? commentsResult.value
+      : { items: [], total: 0, unread_client_count: 0 }
+  const clarificationReqResp =
+    clarificationReqResult.status === 'fulfilled'
+      ? clarificationReqResult.value
+      : { items: [], total: 0, open_count: 0, answered_count: 0, resolved_count: 0 }
+
+  const partialFailure =
+    commentsResult.status === 'rejected'
+      ? commentsResult.reason
+      : clarificationReqResult.status === 'rejected'
+        ? clarificationReqResult.reason
+        : null
+
+  return {
+    shareLinks: linksResp.items,
+    reviews: reviewsResp.items,
+    totalReviews: reviewsResp.total,
+    hasMoreReviews: reviewsResp.has_more,
+    approvalStatus: reviewsResp.approval_status,
+    comments: commentsResp.items,
+    unreadClientCommentCount: commentsResp.unread_client_count,
+    clarificationRequests: clarificationReqResp.items,
+    partialErrorMessage:
+      partialFailure !== null
+        ? formatClientReviewError(
+            partialFailure,
+            'owner',
+            'Client comments and clarification requests are temporarily unavailable.',
+          )
+        : null,
+  }
 }

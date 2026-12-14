@@ -10,6 +10,7 @@ import {
   formatShareLinkStatusMeta,
   isPublicReviewPathname,
   resetInMemoryShareTokenForTests,
+  resolveOwnerReviewLoadResults,
   validateClarificationRequestSubmission,
   validateCommentSubmission,
   validateReviewerSubmission,
@@ -653,5 +654,61 @@ describe('Reviewer validation & API error formatting', () => {
       assert.ok(formatted.length > 10)
       assert.equal(formatted.includes(rawToken), false)
     }
+  })
+
+  it('preserves share links and reviews when comments/clarification-requests fail with 503', () => {
+    const resolved = resolveOwnerReviewLoadResults(
+      {
+        status: 'fulfilled',
+        value: {
+          items: [
+            {
+              id: 'link-1',
+              project_id: 'proj-1',
+              label: 'Client Lead',
+              allow_clarifications: true,
+              is_active: true,
+              status: 'ACTIVE',
+              expires_at: '2026-12-26T00:00:00Z',
+              revoked_at: null,
+              created_at: '2026-12-12T00:00:00Z',
+              updated_at: '2026-12-12T00:00:00Z',
+            },
+          ],
+          total: 1,
+        },
+      },
+      {
+        status: 'fulfilled',
+        value: {
+          approval_status: 'PENDING_REVIEW',
+          items: [],
+          total: 0,
+          limit: 20,
+          offset: 0,
+          has_more: false,
+        },
+      },
+      {
+        status: 'rejected',
+        reason: new BriefReadyApiError({
+          status: 503,
+          code: 'SERVICE_UNAVAILABLE',
+          message: 'Client comment threads require database migration.',
+        }),
+      },
+      {
+        status: 'fulfilled',
+        value: { items: [], total: 0, open_count: 0, answered_count: 0, resolved_count: 0 },
+      },
+    )
+
+    assert.equal(resolved.shareLinks.length, 1)
+    assert.equal(resolved.approvalStatus, 'PENDING_REVIEW')
+    assert.deepEqual(resolved.comments, [])
+    assert.equal(
+      resolved.partialErrorMessage,
+      'Client comment threads require database migration.',
+    )
   })
 })

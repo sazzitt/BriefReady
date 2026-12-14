@@ -27,7 +27,7 @@ from app.api.dependencies import (
     get_verifier_dependency,
 )
 from app.core.auth import VerifiedJWTClaims
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.core.exceptions import RateLimitExceededError, UnauthorizedError
 from app.db import context as db_context_module
 from app.db import pool as db_pool_module
@@ -41,7 +41,7 @@ from app.db.context import (
     validate_share_token_hash,
     verify_share_token,
 )
-from app.main import app
+from app.main import app, create_application
 from app.repositories import (
     AnalysisRunsRepository,
     BriefsRepository,
@@ -1427,6 +1427,241 @@ class TestClientReviewPostgresIntegration:
 
         asyncio.run(_run())
 
+    def test_unhandled_exception_preserves_cors_headers(self) -> None:
+        async def _run() -> None:
+            cors_app = create_application(
+                Settings(
+                    database_url=None,
+                    cors_allowed_origins=["https://brief-ready-blush.vercel.app"],
+                )
+            )
+
+            class _ExplodingService:
+                async def get_shared_workspace(self, *args: object, **kwargs: object) -> None:
+                    raise RuntimeError("Unexpected low-level failure with secret=do_not_leak")
+
+            cors_app.dependency_overrides[get_client_review_service] = lambda: _ExplodingService()
+            try:
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=cors_app, raise_app_exceptions=False),
+                    base_url="http://testserver",
+                ) as client:
+                    resp = await client.get(
+                        "/api/v1/shared-review",
+                        headers={
+                            "Origin": "https://brief-ready-blush.vercel.app",
+                            "X-Share-Token": "tok_test_cors_500_value_with_enough_length",
+                        },
+                    )
+                    assert resp.status_code == 500
+                    assert (
+                        resp.headers.get("access-control-allow-origin")
+                        == "https://brief-ready-blush.vercel.app"
+                    )
+                    body = resp.json()
+                    assert body["error"]["code"] == "INTERNAL_SERVER_ERROR"
+                    assert "do_not_leak" not in resp.text
+            finally:
+                cors_app.dependency_overrides.clear()
+
+        asyncio.run(_run())
+
+    def test_missing_collaboration_migration_preserves_cors_and_legacy_flows(
+        self,
+        ephemeral_review_pg_port: int,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        async def _run() -> None:
+            pg_pool = await asyncpg.create_pool(
+                host="127.0.0.1",
+                port=ephemeral_review_pg_port,
+                user="postgres",
+                database="postgres",
+                min_size=1,
+                max_size=5,
+            )
+            monkeypatch.setattr(db_pool_module, "_db_pool", pg_pool)
+            try:
+                uid_alice = uuid4()
+                alice = DbActor.authenticated(uid_alice)
+                async with pg_pool.acquire() as admin_conn:
+                    await admin_conn.execute(
+                        "DROP FUNCTION IF EXISTS public.create_shared_clarification_request(VARCHAR, TEXT, TEXT);"
+                        "DROP FUNCTION IF EXISTS public.list_shared_clarification_requests();"
+                        "DROP FUNCTION IF EXISTS public.create_shared_comment(VARCHAR, TEXT, UUID);"
+                        "DROP FUNCTION IF EXISTS public.list_shared_comments();"
+                        "DROP TABLE IF EXISTS public.client_clarification_requests CASCADE;"
+                        "DROP TABLE IF EXISTS public.project_comments CASCADE;"
+                    )
+                    await admin_conn.execute(
+                        "INSERT INTO auth.users (id, email, raw_user_meta_data) "
+                        "VALUES ($1, $2, $3::jsonb)",
+                        uid_alice,
+                        "alice-legacy@example.com",
+                        '{"full_name": "Alice Legacy"}',
+                    )
+
+                projects_repo = ProjectsRepository(pool=pg_pool)
+                briefs_repo = BriefsRepository(pool=pg_pool)
+                review_repo = ClientReviewRepository(pool=pg_pool)
+                runs_repo = AnalysisRunsRepository(pool=pg_pool)
+                rate_limiter = PublicReviewRateLimiter(
+                    max_requests=200, window_seconds=60, fail_closed_on_store_error=True
+                )
+
+                p_alice = await projects_repo.create_authenticated(
+                    user_id=uid_alice,
+                    title="Legacy Schema Project",
+                    original_text="PRIVATE_TEXT",
+                )
+                run_alice = await runs_repo.create_run(
+                    alice,
+                    project_id=p_alice.id,
+                    model_name="gemini-2.5-flash",
+                    analysis=AnalysisResponse(
+                        original_request="legacy",
+                        requirements=[],
+                        total_requirements=0,
+                        confirmed_count=0,
+                        unclear_count=0,
+                        missing_count=0,
+                    ),
+                )
+                await briefs_repo.create_version(
+                    alice,
+                    project_id=p_alice.id,
+                    brief=ProjectBrief(
+                        title="Legacy Schema Brief v1",
+                        summary="Brief still works without 20261213180000.",
+                        objectives=["Verify CORS and fallback"],
+                        scope_in=["Share links"],
+                        scope_out=[],
+                        target_users=["Clients"],
+                        constraints=[],
+                        assumptions=[],
+                    ),
+                    analysis_run_id=run_alice.id,
+                    source_type="AI_GENERATED",
+                )
+
+                service = ClientReviewService(
+                    projects_repo=projects_repo,
+                    briefs_repo=briefs_repo,
+                    review_repo=review_repo,
+                    rate_limiter=rate_limiter,
+                )
+
+                cors_app = create_application(
+                    Settings(
+                        database_url=None,
+                        cors_allowed_origins=["https://brief-ready-blush.vercel.app"],
+                    )
+                )
+
+                async def _verify_token(token: str) -> VerifiedJWTClaims:
+                    return VerifiedJWTClaims(
+                        user_id=uid_alice,
+                        email="alice-legacy@example.com",
+                        full_name="Alice Legacy",
+                        role="authenticated",
+                        session_id="sess-alice-legacy",
+                    )
+
+                async def _sync_user(*, user_id: UUID, email: str, full_name: str | None) -> UserRecord:
+                    return UserRecord(
+                        id=user_id, email=email, full_name=full_name, created_at=_now(), updated_at=_now()
+                    )
+
+                cors_app.dependency_overrides[get_verifier_dependency] = lambda: SimpleNamespace(
+                    verify_token=_verify_token
+                )
+                cors_app.dependency_overrides[get_users_repository] = lambda: SimpleNamespace(
+                    sync_authenticated_user=_sync_user
+                )
+                cors_app.dependency_overrides[get_client_review_service] = lambda: service
+
+                try:
+                    async with httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=cors_app),
+                        base_url="http://testserver",
+                    ) as client:
+                        cors_headers = {
+                            "Authorization": "Bearer alice-token",
+                            "Origin": "https://brief-ready-blush.vercel.app",
+                        }
+                        # Invitation generation & listing keep working
+                        created_link = await client.post(
+                            f"/api/v1/projects/{p_alice.id}/share-links",
+                            headers=cors_headers,
+                            json={"label": "Legacy Link", "allow_clarifications": True},
+                        )
+                        assert created_link.status_code == 201
+                        assert (
+                            created_link.headers.get("access-control-allow-origin")
+                            == "https://brief-ready-blush.vercel.app"
+                        )
+                        raw_token = created_link.json()["share_token"]
+
+                        listed_links = await client.get(
+                            f"/api/v1/projects/{p_alice.id}/share-links",
+                            headers=cors_headers,
+                        )
+                        assert listed_links.status_code == 200
+                        assert len(listed_links.json()["items"]) == 1
+
+                        listed_reviews = await client.get(
+                            f"/api/v1/projects/{p_alice.id}/reviews",
+                            headers=cors_headers,
+                        )
+                        assert listed_reviews.status_code == 200
+
+                        # Missing 20261213180000 tables return structured 503 WITH CORS headers
+                        comments_resp = await client.get(
+                            f"/api/v1/projects/{p_alice.id}/comments",
+                            headers=cors_headers,
+                        )
+                        assert comments_resp.status_code == 503
+                        assert (
+                            comments_resp.headers.get("access-control-allow-origin")
+                            == "https://brief-ready-blush.vercel.app"
+                        )
+                        assert comments_resp.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+
+                        creq_resp = await client.get(
+                            f"/api/v1/projects/{p_alice.id}/clarification-requests",
+                            headers=cors_headers,
+                        )
+                        assert creq_resp.status_code == 503
+                        assert (
+                            creq_resp.headers.get("access-control-allow-origin")
+                            == "https://brief-ready-blush.vercel.app"
+                        )
+                        assert creq_resp.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+
+                        # Public shared workspace degrades gracefully to base brief/reviews
+                        shared_ws = await client.get(
+                            "/api/v1/shared-review",
+                            headers={
+                                "Origin": "https://brief-ready-blush.vercel.app",
+                                "X-Share-Token": raw_token,
+                            },
+                        )
+                        assert shared_ws.status_code == 200
+                        assert (
+                            shared_ws.headers.get("access-control-allow-origin")
+                            == "https://brief-ready-blush.vercel.app"
+                        )
+                        ws_json = shared_ws.json()
+                        assert ws_json["brief"]["title"] == "Legacy Schema Brief v1"
+                        assert ws_json["comments"] == []
+                        assert ws_json["clarification_requests"] == []
+                finally:
+                    cors_app.dependency_overrides.clear()
+            finally:
+                await pg_pool.close()
+
+        asyncio.run(_run())
+
     def test_postgresql_comment_threads_and_client_clarification_requests_end_to_end(
         self,
         ephemeral_review_pg_port: int,
@@ -1879,6 +2114,241 @@ class TestClientReviewPostgresIntegration:
                             assert exp_post.status_code == 404
                 finally:
                     app.dependency_overrides.clear()
+            finally:
+                await pg_pool.close()
+
+        asyncio.run(_run())
+
+    def test_unhandled_exception_preserves_cors_headers(self) -> None:
+        async def _run() -> None:
+            cors_app = create_application(
+                Settings(
+                    database_url=None,
+                    cors_allowed_origins=["https://brief-ready-blush.vercel.app"],
+                )
+            )
+
+            class _ExplodingService:
+                async def get_shared_workspace(self, *args: object, **kwargs: object) -> None:
+                    raise RuntimeError("Unexpected low-level failure with secret=do_not_leak")
+
+            cors_app.dependency_overrides[get_client_review_service] = lambda: _ExplodingService()
+            try:
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=cors_app, raise_app_exceptions=False),
+                    base_url="http://testserver",
+                ) as client:
+                    resp = await client.get(
+                        "/api/v1/shared-review",
+                        headers={
+                            "Origin": "https://brief-ready-blush.vercel.app",
+                            "X-Share-Token": "tok_test_cors_500_value_with_enough_length",
+                        },
+                    )
+                    assert resp.status_code == 500
+                    assert (
+                        resp.headers.get("access-control-allow-origin")
+                        == "https://brief-ready-blush.vercel.app"
+                    )
+                    body = resp.json()
+                    assert body["error"]["code"] == "INTERNAL_SERVER_ERROR"
+                    assert "do_not_leak" not in resp.text
+            finally:
+                cors_app.dependency_overrides.clear()
+
+        asyncio.run(_run())
+
+    def test_missing_collaboration_migration_preserves_cors_and_legacy_flows(
+        self,
+        ephemeral_review_pg_port: int,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        async def _run() -> None:
+            pg_pool = await asyncpg.create_pool(
+                host="127.0.0.1",
+                port=ephemeral_review_pg_port,
+                user="postgres",
+                database="postgres",
+                min_size=1,
+                max_size=5,
+            )
+            monkeypatch.setattr(db_pool_module, "_db_pool", pg_pool)
+            try:
+                uid_alice = uuid4()
+                alice = DbActor.authenticated(uid_alice)
+                async with pg_pool.acquire() as admin_conn:
+                    await admin_conn.execute(
+                        "DROP FUNCTION IF EXISTS public.create_shared_clarification_request(VARCHAR, TEXT, TEXT);"
+                        "DROP FUNCTION IF EXISTS public.list_shared_clarification_requests();"
+                        "DROP FUNCTION IF EXISTS public.create_shared_comment(VARCHAR, TEXT, UUID);"
+                        "DROP FUNCTION IF EXISTS public.list_shared_comments();"
+                        "DROP TABLE IF EXISTS public.client_clarification_requests CASCADE;"
+                        "DROP TABLE IF EXISTS public.project_comments CASCADE;"
+                    )
+                    await admin_conn.execute(
+                        "INSERT INTO auth.users (id, email, raw_user_meta_data) "
+                        "VALUES ($1, $2, $3::jsonb)",
+                        uid_alice,
+                        "alice-legacy@example.com",
+                        '{"full_name": "Alice Legacy"}',
+                    )
+
+                projects_repo = ProjectsRepository(pool=pg_pool)
+                briefs_repo = BriefsRepository(pool=pg_pool)
+                review_repo = ClientReviewRepository(pool=pg_pool)
+                runs_repo = AnalysisRunsRepository(pool=pg_pool)
+                rate_limiter = PublicReviewRateLimiter(
+                    max_requests=200, window_seconds=60, fail_closed_on_store_error=True
+                )
+
+                p_alice = await projects_repo.create_authenticated(
+                    user_id=uid_alice,
+                    title="Legacy Schema Project",
+                    original_text="PRIVATE_TEXT",
+                )
+                run_alice = await runs_repo.create_run(
+                    alice,
+                    project_id=p_alice.id,
+                    model_name="gemini-2.5-flash",
+                    analysis=AnalysisResponse(
+                        original_request="legacy",
+                        requirements=[],
+                        total_requirements=0,
+                        confirmed_count=0,
+                        unclear_count=0,
+                        missing_count=0,
+                    ),
+                )
+                await briefs_repo.create_version(
+                    alice,
+                    project_id=p_alice.id,
+                    brief=ProjectBrief(
+                        title="Legacy Schema Brief v1",
+                        summary="Brief still works without 20261213180000.",
+                        objectives=["Verify CORS and fallback"],
+                        scope_in=["Share links"],
+                        scope_out=[],
+                        target_users=["Clients"],
+                        constraints=[],
+                        assumptions=[],
+                    ),
+                    analysis_run_id=run_alice.id,
+                    source_type="AI_GENERATED",
+                )
+
+                service = ClientReviewService(
+                    projects_repo=projects_repo,
+                    briefs_repo=briefs_repo,
+                    review_repo=review_repo,
+                    rate_limiter=rate_limiter,
+                )
+
+                cors_app = create_application(
+                    Settings(
+                        database_url=None,
+                        cors_allowed_origins=["https://brief-ready-blush.vercel.app"],
+                    )
+                )
+
+                async def _verify_token(token: str) -> VerifiedJWTClaims:
+                    return VerifiedJWTClaims(
+                        user_id=uid_alice,
+                        email="alice-legacy@example.com",
+                        full_name="Alice Legacy",
+                        role="authenticated",
+                        session_id="sess-alice-legacy",
+                    )
+
+                async def _sync_user(*, user_id: UUID, email: str, full_name: str | None) -> UserRecord:
+                    return UserRecord(
+                        id=user_id, email=email, full_name=full_name, created_at=_now(), updated_at=_now()
+                    )
+
+                cors_app.dependency_overrides[get_verifier_dependency] = lambda: SimpleNamespace(
+                    verify_token=_verify_token
+                )
+                cors_app.dependency_overrides[get_users_repository] = lambda: SimpleNamespace(
+                    sync_authenticated_user=_sync_user
+                )
+                cors_app.dependency_overrides[get_client_review_service] = lambda: service
+
+                try:
+                    async with httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=cors_app),
+                        base_url="http://testserver",
+                    ) as client:
+                        cors_headers = {
+                            "Authorization": "Bearer alice-token",
+                            "Origin": "https://brief-ready-blush.vercel.app",
+                        }
+                        # Invitation generation & listing keep working
+                        created_link = await client.post(
+                            f"/api/v1/projects/{p_alice.id}/share-links",
+                            headers=cors_headers,
+                            json={"label": "Legacy Link", "allow_clarifications": True},
+                        )
+                        assert created_link.status_code == 201
+                        assert (
+                            created_link.headers.get("access-control-allow-origin")
+                            == "https://brief-ready-blush.vercel.app"
+                        )
+                        raw_token = created_link.json()["share_token"]
+
+                        listed_links = await client.get(
+                            f"/api/v1/projects/{p_alice.id}/share-links",
+                            headers=cors_headers,
+                        )
+                        assert listed_links.status_code == 200
+                        assert len(listed_links.json()["items"]) == 1
+
+                        listed_reviews = await client.get(
+                            f"/api/v1/projects/{p_alice.id}/reviews",
+                            headers=cors_headers,
+                        )
+                        assert listed_reviews.status_code == 200
+
+                        # Missing 20261213180000 tables return structured 503 WITH CORS headers
+                        comments_resp = await client.get(
+                            f"/api/v1/projects/{p_alice.id}/comments",
+                            headers=cors_headers,
+                        )
+                        assert comments_resp.status_code == 503
+                        assert (
+                            comments_resp.headers.get("access-control-allow-origin")
+                            == "https://brief-ready-blush.vercel.app"
+                        )
+                        assert comments_resp.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+
+                        creq_resp = await client.get(
+                            f"/api/v1/projects/{p_alice.id}/clarification-requests",
+                            headers=cors_headers,
+                        )
+                        assert creq_resp.status_code == 503
+                        assert (
+                            creq_resp.headers.get("access-control-allow-origin")
+                            == "https://brief-ready-blush.vercel.app"
+                        )
+                        assert creq_resp.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+
+                        # Public shared workspace degrades gracefully to base brief/reviews
+                        shared_ws = await client.get(
+                            "/api/v1/shared-review",
+                            headers={
+                                "Origin": "https://brief-ready-blush.vercel.app",
+                                "X-Share-Token": raw_token,
+                            },
+                        )
+                        assert shared_ws.status_code == 200
+                        assert (
+                            shared_ws.headers.get("access-control-allow-origin")
+                            == "https://brief-ready-blush.vercel.app"
+                        )
+                        ws_json = shared_ws.json()
+                        assert ws_json["brief"]["title"] == "Legacy Schema Brief v1"
+                        assert ws_json["comments"] == []
+                        assert ws_json["clarification_requests"] == []
+                finally:
+                    cors_app.dependency_overrides.clear()
             finally:
                 await pg_pool.close()
 
