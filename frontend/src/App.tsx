@@ -148,15 +148,11 @@ export function App() {
   }
 
   function renderActiveSection() {
-    if (isLoadingWorkspace || (isLoadingSample && activeWorkspace === null)) {
+    if (isLoadingWorkspace) {
       return (
         <section className="flex items-center justify-center gap-3 rounded-[14px] border border-outline bg-ivory p-10 text-[14px] text-ink-muted">
           <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />
-          <span>
-            {isLoadingSample
-              ? 'Loading ShopEase sample workspace...'
-              : 'Loading project workspace...'}
-          </span>
+          <span>Loading project workspace...</span>
         </section>
       )
     }

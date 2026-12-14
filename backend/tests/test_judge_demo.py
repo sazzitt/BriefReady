@@ -39,7 +39,6 @@ from app.services.judge_demo_service import (
     SHOPEASE_SAMPLE_TITLE,
     JudgeDemoRateLimiter,
     JudgeDemoService,
-    _build_precomputed_shopease_pipeline,
     clear_judge_demo_caches,
 )
 from app.services.project_service import ProjectPersistenceService
@@ -415,34 +414,10 @@ class TestJudgeDemoService:
         finally:
             clear_judge_demo_caches()
 
-    def test_precomputed_shopease_pipeline_matches_source_grounding_invariants(self) -> None:
-        from pypdf import PdfReader
-
-        pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(DEFAULT_SHOPEASE_PDF_PATH).pages)
-        doc_id = uuid4()
-        pipeline = _build_precomputed_shopease_pipeline(doc_id)
-
-        assert pipeline.brief.title == SHOPEASE_SAMPLE_TITLE
-        assert pipeline.analysis.total_requirements == len(pipeline.analysis.requirements)
-        assert len(pipeline.clarifications) >= 3
-        assert len(pipeline.deliverables) >= 5
-
-        for req in pipeline.analysis.requirements:
-            if req.source_type == "DOCUMENT":
-                assert req.source_document_id == doc_id
-                assert req.source_page == 1
-                assert req.source_text and req.source_text in pdf_text
-            elif req.source_type == "USER_INPUT":
-                assert req.source_document_id is None
-                assert req.source_text and req.source_text in SHOPEASE_SAMPLE_PROMPT
-            else:
-                assert req.source_type == "AI_INFERRED"
-                assert req.is_inferred is True
-                assert req.source_document_id is None
-                assert req.source_page is None
-
     @pytest.mark.anyio
-    async def test_load_shopease_seeds_precomputed_brief_single_tx_without_llm(self, monkeypatch) -> None:
+    async def test_load_shopease_uses_single_tx_without_seeding_brief_or_calling_llm(
+        self, monkeypatch
+    ) -> None:
         @asynccontextmanager
         async def _fake_tx(**_kwargs):
             yield MagicMock()
@@ -469,11 +444,15 @@ class TestJudgeDemoService:
         document_service = AsyncMock()
         pipeline_service = MagicMock()
         pipeline_service.run_pipeline = AsyncMock(
-            side_effect=AssertionError("AI LLM pipeline must NOT run synchronously during Judge load!")
+            side_effect=AssertionError("AI LLM pipeline must NOT run during Judge sample load!")
         )
 
-        seeded_workspace = ProjectWorkspaceResponse(
+        draft_workspace = ProjectWorkspaceResponse(
             project=ProjectSummaryResponse.from_record(project),
+            current_analysis_run=None,
+            clarifications=[],
+            current_brief=None,
+            deliverables=[],
             documents=[DocumentSummaryResponse.from_record(verified_doc)],
         )
         concrete_project_service = ProjectPersistenceService(
@@ -482,9 +461,10 @@ class TestJudgeDemoService:
             projects_repo=projects_repo,
             documents_repo=documents_repo,
         )
-        concrete_project_service._briefs_repo = AsyncMock()
-        concrete_project_service._briefs_repo.get_current_for_project.return_value = None
-        concrete_project_service._persist_pipeline_snapshot = AsyncMock(return_value=seeded_workspace)  # type: ignore[method-assign]
+        concrete_project_service._persist_pipeline_snapshot = AsyncMock(  # type: ignore[method-assign]
+            side_effect=AssertionError("Sample load must NOT persist precomputed AI results!")
+        )
+        concrete_project_service._load_workspace_on_connection = AsyncMock(return_value=draft_workspace)  # type: ignore[method-assign]
 
         service = JudgeDemoService(
             projects_repo=projects_repo,
@@ -496,5 +476,11 @@ class TestJudgeDemoService:
         res = await service.load_shopease_sample_project(caller)
         assert res.reused_project is True
         assert res.reused_document is True
-        concrete_project_service._persist_pipeline_snapshot.assert_awaited_once()
+        assert res.workspace.current_brief is None
+        assert res.workspace.current_analysis_run is None
+        concrete_project_service._load_workspace_on_connection.assert_awaited_once()
+        kwargs = concrete_project_service._load_workspace_on_connection.call_args.kwargs
+        assert kwargs["prefetched_project"] is project
+        assert kwargs["prefetched_documents"] == [verified_doc]
         pipeline_service.run_pipeline.assert_not_called()
+        concrete_project_service._persist_pipeline_snapshot.assert_not_called()

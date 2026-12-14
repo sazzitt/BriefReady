@@ -1,6 +1,5 @@
 import { createContext } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
-import type { JudgeSampleProjectResponse } from '@/types'
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'unconfigured'
 
@@ -29,7 +28,6 @@ export interface AuthContextValue {
   signIn: (credentials: AuthCredentials) => Promise<AuthActionResult>
   signUp: (credentials: AuthCredentials) => Promise<AuthActionResult>
   signInAsJudge: () => Promise<AuthActionResult>
-  consumePrefetchedJudgeSample?: (userId: string) => Promise<JudgeSampleProjectResponse> | null
   signOut: () => Promise<void>
   handleSessionExpired: () => Promise<void>
   clearError: () => void

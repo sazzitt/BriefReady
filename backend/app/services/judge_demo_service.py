@@ -26,20 +26,11 @@ from app.repositories import (
     ProjectsRepository,
     UsersRepository,
 )
-from app.schemas.analysis import AnalysisResponse
-from app.schemas.generation import BriefReadyPipelineResponse
-from app.schemas.output_models import (
-    ClarificationPriority,
-    ClarificationQuestion,
-    DeliverableItem,
-    ProjectBrief,
-)
 from app.schemas.persistence import (
     JudgeDemoLoginResponse,
     JudgeSampleProjectResponse,
     ProjectWorkspaceResponse,
 )
-from app.schemas.requirement import Requirement, RequirementStatus
 from app.services.document_service import (
     DocumentIntelligenceService,
     get_document_intelligence_service,
@@ -103,264 +94,6 @@ def _get_refresh_lock(cache_key: tuple[str, str, int]) -> asyncio.Lock:
         lock = asyncio.Lock()
         _JUDGE_REFRESH_LOCKS[lock_key] = lock
     return lock
-
-
-def _build_precomputed_shopease_pipeline(sample_document_id: UUID) -> BriefReadyPipelineResponse:
-    """Return a precomputed, verbatim-grounded ShopEase pipeline snapshot for instant demo entry."""
-    doc_label = f"{SHOPEASE_SAMPLE_PDF_FILENAME} (p. 1)"
-    requirements = [
-        Requirement(
-            id="REQ-001",
-            title="User registration and authentication",
-            description="Users can create accounts and sign in to access shopping and order features.",
-            status=RequirementStatus.CONFIRMED,
-            source_text="Users should be able to register, log in, browse products, search products by name, and view product categories.",
-            clarification_needed=False,
-            source_type="USER_INPUT",
-            source_label="Client request",
-            category="Authentication & Accounts",
-            priority="HIGH",
-        ),
-        Requirement(
-            id="REQ-002",
-            title="Responsive desktop and mobile storefront",
-            description="Deliver a responsive, modern interface working cleanly across desktop and mobile viewports.",
-            status=RequirementStatus.CONFIRMED,
-            source_text="The website must have a responsive design for mobile and desktop.",
-            clarification_needed=False,
-            source_type="USER_INPUT",
-            source_label="Client request",
-            category="Frontend & UX",
-            priority="HIGH",
-        ),
-        Requirement(
-            id="REQ-003",
-            title="Shopping cart and quantity management",
-            description="Users can add products to their shopping cart and update item quantities prior to checkout.",
-            status=RequirementStatus.CONFIRMED,
-            source_text="1 Users can add products to a shopping cart and update quantities.",
-            clarification_needed=False,
-            source_document_id=sample_document_id,
-            source_page=1,
-            source_label=doc_label,
-            source_type="DOCUMENT",
-            category="Shopping Cart & Checkout",
-            priority="HIGH",
-        ),
-        Requirement(
-            id="REQ-004",
-            title="Order placement and order history",
-            description="Authenticated users can submit orders and review their previously placed orders.",
-            status=RequirementStatus.CONFIRMED,
-            source_text="2 Users can place orders.",
-            clarification_needed=False,
-            source_document_id=sample_document_id,
-            source_page=1,
-            source_label=doc_label,
-            source_type="DOCUMENT",
-            category="Orders & Fulfillment",
-            priority="HIGH",
-        ),
-        Requirement(
-            id="REQ-005",
-            title="Admin product catalog CRUD",
-            description="Administrators can add new products, edit existing product records, and remove items.",
-            status=RequirementStatus.CONFIRMED,
-            source_text="4 Admins can add, edit, and delete products.",
-            clarification_needed=False,
-            source_document_id=sample_document_id,
-            source_page=1,
-            source_label=doc_label,
-            source_type="DOCUMENT",
-            category="Admin Management",
-            priority="HIGH",
-        ),
-        Requirement(
-            id="REQ-006",
-            title="Secure password storage and order privacy",
-            description="Passwords must use secure hashing and customer order details must stay strictly isolated.",
-            status=RequirementStatus.CONFIRMED,
-            source_text="6 User passwords must be securely stored.",
-            clarification_needed=False,
-            source_document_id=sample_document_id,
-            source_page=1,
-            source_label=doc_label,
-            source_type="DOCUMENT",
-            category="Security & Privacy",
-            priority="HIGH",
-        ),
-        Requirement(
-            id="REQ-007",
-            title="Admin order status workflow",
-            description="Admins can update order statuses, though the exact status transitions require confirmation.",
-            status=RequirementStatus.UNCLEAR,
-            source_text="5 Admins can manage order statuses.",
-            clarification_needed=True,
-            source_document_id=sample_document_id,
-            source_page=1,
-            source_label=doc_label,
-            source_type="DOCUMENT",
-            category="Orders & Fulfillment",
-            priority="MEDIUM",
-        ),
-        Requirement(
-            id="REQ-008",
-            title="Payment gateway selection",
-            description="No payment processor has been selected yet for processing customer checkout transactions.",
-            status=RequirementStatus.UNCLEAR,
-            source_text="Payment gateway is not selected.",
-            clarification_needed=True,
-            source_document_id=sample_document_id,
-            source_page=1,
-            source_label=doc_label,
-            source_type="DOCUMENT",
-            category="Payments & Billing",
-            priority="HIGH",
-        ),
-        Requirement(
-            id="REQ-009",
-            title="Refund policy and product reviews scope",
-            description="Refund rules and whether customer product reviews are in initial release remain undefined.",
-            status=RequirementStatus.UNCLEAR,
-            source_text="Refund policy is not defined.",
-            clarification_needed=True,
-            source_document_id=sample_document_id,
-            source_page=1,
-            source_label=doc_label,
-            source_type="DOCUMENT",
-            category="Scope & Governance",
-            priority="MEDIUM",
-        ),
-        Requirement(
-            id="REQ-010",
-            title="Shipping rate and tax calculation rules",
-            description="Recommended specification: define flat-rate or carrier shipping rules and tax calculation before checkout build.",
-            status=RequirementStatus.MISSING,
-            source_text=None,
-            clarification_needed=True,
-            is_inferred=True,
-            source_type="AI_INFERRED",
-            category="Shopping Cart & Checkout",
-            priority="MEDIUM",
-        ),
-        Requirement(
-            id="REQ-011",
-            title="Password reset and account recovery flow",
-            description="Recommended baseline: specify email reset tokens and session expiry rules alongside user registration.",
-            status=RequirementStatus.MISSING,
-            source_text=None,
-            clarification_needed=True,
-            is_inferred=True,
-            source_type="AI_INFERRED",
-            category="Authentication & Accounts",
-            priority="MEDIUM",
-        ),
-    ]
-    analysis = AnalysisResponse(
-        original_request=SHOPEASE_SAMPLE_PROMPT,
-        requirements=requirements,
-        total_requirements=len(requirements),
-        confirmed_count=6,
-        unclear_count=3,
-        missing_count=2,
-    )
-    clarifications = [
-        ClarificationQuestion(
-            id="CLR-001",
-            question="Which payment gateway (e.g. Stripe, Razorpay, PayPal) and payment methods should ShopEase integrate at launch?",
-            priority=ClarificationPriority.HIGH,
-            reason="Checkout API integration and PCI compliance boundaries depend on the chosen provider.",
-            related_requirement_ids=["REQ-004", "REQ-008"],
-        ),
-        ClarificationQuestion(
-            id="CLR-002",
-            question="What refund window and approval rules apply to cancelled or returned orders, and should product reviews ship in v1?",
-            priority=ClarificationPriority.HIGH,
-            reason="Refund handling affects admin workflows and order lifecycle state transitions.",
-            related_requirement_ids=["REQ-009"],
-        ),
-        ClarificationQuestion(
-            id="CLR-003",
-            question="Which exact order statuses (e.g. Pending, Paid, Shipped, Delivered, Cancelled) should admins manage?",
-            priority=ClarificationPriority.MEDIUM,
-            reason="Clear status definitions prevent mismatched fulfillment tracking between customers and admins.",
-            related_requirement_ids=["REQ-007"],
-        ),
-    ]
-    brief = ProjectBrief(
-        title=SHOPEASE_SAMPLE_TITLE,
-        summary=(
-            "ShopEase is a responsive e-commerce web application enabling customers to register, "
-            "sign in, browse categorized products, search by name, manage shopping carts, place "
-            "orders, and view order history while giving admins catalog and order management."
-        ),
-        objectives=[
-            "Launch a fast, responsive desktop and mobile e-commerce storefront.",
-            "Support self-service customer onboarding, product discovery, cart management, and checkout.",
-            "Provide secure admin controls for product CRUD and order status management.",
-        ],
-        scope_in=[
-            "Customer registration, login, and secure credential hashing",
-            "Category browsing, product name search, and responsive product views",
-            "Persistent shopping cart, quantity edits, order submission, and order history",
-            "Admin product management (create, edit, delete) and order status updates",
-        ],
-        scope_out=[
-            "Customer product reviews (pending confirmation; excluded unless confirmed in v1)",
-            "Multi-vendor marketplace onboarding",
-        ],
-        target_users=["Online shoppers (desktop and mobile)", "Store administrators"],
-        constraints=[
-            "Customer passwords must be hashed securely and customer order records kept strictly private.",
-            "Product catalog pages must maintain low response latency.",
-        ],
-        assumptions=[
-            "Single-merchant catalog at launch until payment gateway and refund policies are finalized.",
-        ],
-    )
-    deliverables = [
-        DeliverableItem(
-            id="DEL-001",
-            title="Authentication & Account Security",
-            description="Implement user registration, login, hashed password storage, and private session boundaries.",
-            category="Security",
-            related_requirement_ids=["REQ-001", "REQ-006", "REQ-011"],
-        ),
-        DeliverableItem(
-            id="DEL-002",
-            title="Responsive Storefront & Category Catalog",
-            description="Build desktop and mobile product listing, category navigation, and name search.",
-            category="Frontend",
-            related_requirement_ids=["REQ-002"],
-        ),
-        DeliverableItem(
-            id="DEL-003",
-            title="Shopping Cart & Checkout API",
-            description="Deliver cart item quantity updates, order placement persistence, and tax/shipping hooks.",
-            category="Backend",
-            related_requirement_ids=["REQ-003", "REQ-004", "REQ-008", "REQ-010"],
-        ),
-        DeliverableItem(
-            id="DEL-004",
-            title="Customer Order History View",
-            description="Allow authenticated customers to inspect their own past orders securely.",
-            category="Frontend",
-            related_requirement_ids=["REQ-004", "REQ-006"],
-        ),
-        DeliverableItem(
-            id="DEL-005",
-            title="Admin Product & Order Dashboard",
-            description="Create role-gated CRUD workflows for products and order status transitions.",
-            category="Admin",
-            related_requirement_ids=["REQ-005", "REQ-007"],
-        ),
-    ]
-    return BriefReadyPipelineResponse(
-        analysis=analysis,
-        brief=brief,
-        deliverables=deliverables,
-        clarifications=clarifications,
-    )
 
 
 class _InMemoryPdfUpload:
@@ -618,7 +351,7 @@ class JudgeDemoService:
     async def load_shopease_sample_project(
         self, caller: AuthenticatedCaller
     ) -> JudgeSampleProjectResponse:
-        """Create or reuse the isolated ShopEase sample project, verified PDF, and precomputed brief."""
+        """Create or reuse the isolated ShopEase sample project and verified PDF document."""
         assert self._document_service is not None
         assert self._project_service is not None
 
@@ -627,12 +360,11 @@ class JudgeDemoService:
         normalized_prompt = _norm_text(SHOPEASE_SAMPLE_PROMPT)
 
         project: ProjectRecord | None = None
-        verified_doc_id: UUID | None = None
         existing_docs: list[ProjectDocumentRecord] = []
         reused_project = False
         reused_document = False
         workspace: ProjectWorkspaceResponse | None = None
-        supports_inline_seeding = isinstance(self._project_service, ProjectPersistenceService)
+        supports_inline_load = isinstance(self._project_service, ProjectPersistenceService)
 
         async with tenant_transaction(
             actor_user_id=actor.user_id,
@@ -679,77 +411,31 @@ class JudgeDemoService:
             for doc in existing_docs:
                 if _is_verified_sample_document(doc, expected_sha256=expected_sha256):
                     reused_document = True
-                    verified_doc_id = doc.id
                     break
 
-            # Single-transaction fast path when document is already verified and service is concrete.
-            if reused_document and supports_inline_seeding and verified_doc_id is not None:
+            if reused_document and supports_inline_load:
                 assert isinstance(self._project_service, ProjectPersistenceService)
-                current_brief = await self._project_service._briefs_repo.get_current_for_project(
-                    actor, project.id, connection=conn
+                workspace = await self._project_service._load_workspace_on_connection(
+                    actor,
+                    project.id,
+                    connection=conn,
+                    prefetched_project=project,
+                    prefetched_documents=existing_docs,
                 )
-                if current_brief is None and project.status == "DRAFT":
-                    workspace = await self._project_service._persist_pipeline_snapshot(
-                        actor=actor,
-                        project=project,
-                        pipeline=_build_precomputed_shopease_pipeline(verified_doc_id),
-                        used_document_ids=[verified_doc_id],
-                        is_initial_brief=True,
-                        connection=conn,
-                    )
-                else:
-                    workspace = await self._project_service._load_workspace_on_connection(
-                        actor,
-                        project.id,
-                        connection=conn,
-                        prefetched_project=project,
-                        prefetched_brief=current_brief,
-                        has_prefetched_brief=True,
-                        prefetched_documents=existing_docs,
-                    )
 
         if not reused_document:
             upload = _InMemoryPdfUpload(
                 filename=SHOPEASE_SAMPLE_PDF_FILENAME,
                 raw_bytes=pdf_bytes,
             )
-            uploaded_summary = await self._document_service.upload_and_extract(
+            await self._document_service.upload_and_extract(
                 actor,
                 project_id=project.id,
                 upload=upload,
             )
-            verified_doc_id = uploaded_summary.id
 
         if workspace is None:
-            if supports_inline_seeding and verified_doc_id is not None:
-                assert isinstance(self._project_service, ProjectPersistenceService)
-                async with tenant_transaction(
-                    actor_user_id=actor.user_id,
-                    claim_token_hash=actor.claim_token_hash,
-                ) as conn:
-                    current_brief = await self._project_service._briefs_repo.get_current_for_project(
-                        actor, project.id, connection=conn
-                    )
-                    if current_brief is None and project.status == "DRAFT":
-                        workspace = await self._project_service._persist_pipeline_snapshot(
-                            actor=actor,
-                            project=project,
-                            pipeline=_build_precomputed_shopease_pipeline(verified_doc_id),
-                            used_document_ids=[verified_doc_id],
-                            is_initial_brief=True,
-                            connection=conn,
-                        )
-                    else:
-                        workspace = await self._project_service._load_workspace_on_connection(
-                            actor,
-                            project.id,
-                            connection=conn,
-                            prefetched_project=project,
-                            prefetched_brief=current_brief,
-                            has_prefetched_brief=True,
-                        )
-            else:
-                workspace = await self._project_service.get_workspace(actor, project.id)
+            workspace = await self._project_service.get_workspace(actor, project.id)
 
         return JudgeSampleProjectResponse(
             workspace=workspace,
