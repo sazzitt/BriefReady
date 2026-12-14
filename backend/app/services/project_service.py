@@ -198,9 +198,17 @@ class ProjectPersistenceService:
         project_id: UUID,
         *,
         connection,
+        prefetched_project: ProjectRecord | None = None,
+        prefetched_brief: ProjectBriefRecord | None = None,
+        has_prefetched_brief: bool = False,
+        prefetched_documents: list[ProjectDocumentRecord] | None = None,
     ) -> ProjectWorkspaceResponse:
-        project = await self._projects_repo.get_by_id(
-            actor, project_id, connection=connection
+        project = (
+            prefetched_project
+            if prefetched_project is not None
+            else await self._projects_repo.get_by_id(
+                actor, project_id, connection=connection
+            )
         )
         if project is None:
             raise NotFoundError(message="Project not found.")
@@ -229,8 +237,12 @@ class ProjectPersistenceService:
                 PersistedClarificationItem.from_record(item) for item in clr_records
             ]
 
-        brief_record = await self._briefs_repo.get_current_for_project(
-            actor, project_id, connection=connection
+        brief_record = (
+            prefetched_brief
+            if has_prefetched_brief
+            else await self._briefs_repo.get_current_for_project(
+                actor, project_id, connection=connection
+            )
         )
         brief_response = (
             PersistedBriefResponse.from_record(brief_record)
@@ -244,16 +256,20 @@ class ProjectPersistenceService:
         deliverables = [
             PersistedDeliverableItem.from_record(item) for item in deliverable_records
         ]
-        documents = (
-            [
+        if prefetched_documents is not None:
+            documents = [
+                DocumentSummaryResponse.from_record(doc)
+                for doc in prefetched_documents
+            ]
+        elif self._documents_repo is not None:
+            documents = [
                 DocumentSummaryResponse.from_record(doc)
                 for doc in await self._documents_repo.list_for_project(
                     actor, project_id, connection=connection
                 )
             ]
-            if self._documents_repo is not None
-            else []
-        )
+        else:
+            documents = []
 
         return ProjectWorkspaceResponse(
             project=ProjectSummaryResponse.from_record(project),

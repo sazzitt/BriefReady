@@ -8,8 +8,13 @@ import {
   type AuthStatus,
 } from '@/lib/auth-context'
 import { frontendEnv } from '@/lib/env'
-import { getSupabaseClient, resolveValidAccessToken } from '@/lib/supabase'
+import {
+  getSupabaseClient,
+  isSessionExpiringSoon,
+  resolveValidAccessToken,
+} from '@/lib/supabase'
 import { BriefReadyApiError, createApiClient, createBriefReadyApi } from '@/services'
+import type { JudgeSampleProjectResponse } from '@/types'
 
 const JUDGE_DEMO_USER_STORAGE_KEY = 'briefready:judge_demo_user_id'
 
@@ -52,6 +57,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [demoUserId, setDemoUserId] = useState<string | null>(() => readStoredDemoUserId())
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
+  const prefetchedSampleRef = useRef<{
+    userId: string
+    promise: Promise<JudgeSampleProjectResponse>
+  } | null>(null)
+  const judgeSignInInFlightRef = useRef<Promise<AuthActionResult> | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -109,6 +119,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   const handleSessionExpired = useCallback(async () => {
     setError('Your session expired. Please sign in again.')
+    prefetchedSampleRef.current = null
     setSession(null)
     if (supabase) {
       setStatus('unauthenticated')
@@ -206,48 +217,108 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [supabase],
   )
 
+  const consumePrefetchedJudgeSample = useCallback(
+    (userId: string): Promise<JudgeSampleProjectResponse> | null => {
+      const pending = prefetchedSampleRef.current
+      if (!pending || pending.userId !== userId) {
+        return null
+      }
+      prefetchedSampleRef.current = null
+      return pending.promise
+    },
+    [],
+  )
+
   const signInAsJudge = useCallback(async (): Promise<AuthActionResult> => {
     if (!supabase) {
       const message = 'Supabase authentication is not configured.'
       setError(message)
       return { ok: false, error: message }
     }
-    setError(null)
-    try {
-      const demoApi = createBriefReadyApi(
-        createApiClient({
-          baseUrl: frontendEnv.apiBaseUrl,
-        }),
-      )
-      const demoSession = await demoApi.loginAsJudgeDemo()
-      const { data, error: setSessionError } = await supabase.auth.setSession({
-        access_token: demoSession.access_token,
-        refresh_token: demoSession.refresh_token,
-      })
-      if (setSessionError || !data.session) {
-        const message = setSessionError?.message ?? 'Unable to establish judge demo session.'
+    if (judgeSignInInFlightRef.current) {
+      return judgeSignInInFlightRef.current
+    }
+
+    const attempt = (async (): Promise<AuthActionResult> => {
+      setError(null)
+      try {
+        const demoApi = createBriefReadyApi(
+          createApiClient({
+            baseUrl: frontendEnv.apiBaseUrl,
+          }),
+        )
+
+        if (
+          session?.access_token &&
+          session.user?.id &&
+          session.user.id === demoUserId &&
+          !isSessionExpiringSoon(session)
+        ) {
+          prefetchedSampleRef.current = {
+            userId: session.user.id,
+            promise: demoApi.loadJudgeSampleProject(undefined, session.access_token),
+          }
+          setStatus('authenticated')
+          return { ok: true, error: null }
+        }
+
+        const demoSession = await demoApi.loginAsJudgeDemo()
+
+        // Write demo markers before setSession so onAuthStateChange sees isDemoSession=true immediately.
+        writeStoredDemoUserId(demoSession.user_id)
+        setDemoUserId(demoSession.user_id)
+
+        // Launch ShopEase sample hydration in parallel with Supabase browser session activation.
+        const samplePromise = demoApi.loadJudgeSampleProject(
+          undefined,
+          demoSession.access_token,
+        )
+        // Prevent unhandled rejection if session setup fails before workspace consumes it.
+        void samplePromise.catch(() => undefined)
+        prefetchedSampleRef.current = {
+          userId: demoSession.user_id,
+          promise: samplePromise,
+        }
+
+        const { data, error: setSessionError } = await supabase.auth.setSession({
+          access_token: demoSession.access_token,
+          refresh_token: demoSession.refresh_token,
+        })
+        if (setSessionError || !data.session) {
+          prefetchedSampleRef.current = null
+          writeStoredDemoUserId(null)
+          setDemoUserId(null)
+          const message = setSessionError?.message ?? 'Unable to establish judge demo session.'
+          setError(message)
+          return { ok: false, error: message }
+        }
+        setSession(data.session)
+        setStatus('authenticated')
+        return { ok: true, error: null }
+      } catch (err) {
+        prefetchedSampleRef.current = null
+        writeStoredDemoUserId(null)
+        setDemoUserId(null)
+        const message =
+          err instanceof BriefReadyApiError
+            ? err.message
+            : err instanceof Error && err.message
+              ? err.message
+              : 'Unable to sign in with Judge Demo mode.'
         setError(message)
         return { ok: false, error: message }
+      } finally {
+        judgeSignInInFlightRef.current = null
       }
-      writeStoredDemoUserId(demoSession.user_id)
-      setDemoUserId(demoSession.user_id)
-      setSession(data.session)
-      setStatus('authenticated')
-      return { ok: true, error: null }
-    } catch (err) {
-      const message =
-        err instanceof BriefReadyApiError
-          ? err.message
-          : err instanceof Error && err.message
-            ? err.message
-            : 'Unable to sign in with Judge Demo mode.'
-      setError(message)
-      return { ok: false, error: message }
-    }
-  }, [supabase])
+    })()
+
+    judgeSignInInFlightRef.current = attempt
+    return attempt
+  }, [supabase, session, demoUserId])
 
   const signOut = useCallback(async () => {
     setError(null)
+    prefetchedSampleRef.current = null
     writeStoredDemoUserId(null)
     setDemoUserId(null)
     if (!supabase) {
@@ -286,6 +357,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       signIn,
       signUp,
       signInAsJudge,
+      consumePrefetchedJudgeSample,
       signOut,
       handleSessionExpired,
       clearError,
@@ -301,6 +373,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       signIn,
       signUp,
       signInAsJudge,
+      consumePrefetchedJudgeSample,
       signOut,
       handleSessionExpired,
       clearError,

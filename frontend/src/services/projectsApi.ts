@@ -569,9 +569,17 @@ export function createBriefReadyApi(client: ApiClient) {
       })
     },
 
-    loadJudgeSampleProject(signal?: AbortSignal): Promise<JudgeSampleProjectResponse> {
+    loadJudgeSampleProject(
+      signal?: AbortSignal,
+      accessTokenOverride?: string | null,
+    ): Promise<JudgeSampleProjectResponse> {
+      const normalizedOverride = accessTokenOverride?.trim()
       return client.request<JudgeSampleProjectResponse>('/api/v1/projects/judge-sample', {
         method: 'POST',
+        includeAuth: !normalizedOverride,
+        headers: normalizedOverride
+          ? { Authorization: `Bearer ${normalizedOverride}` }
+          : undefined,
         includeClaimToken: false,
         timeoutMs: 120_000,
         signal,

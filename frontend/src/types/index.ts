@@ -32,6 +32,8 @@ export type {
   DocumentSummary,
   EntityModifiedItem,
   HealthResponse,
+  JudgeDemoLoginResponse,
+  JudgeSampleProjectResponse,
   ListSectionDiff,
   ModifiedTextItem,
   OwnerBriefReviewItem,

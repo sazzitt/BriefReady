@@ -77,5 +77,10 @@ describe('Judge Demo API client methods', () => {
     assert.equal(captured[1]?.method, 'POST')
     assert.equal(captured[1]?.headers.Authorization, 'Bearer judge-jwt-token')
     assert.equal(captured[1]?.headers['X-Claim-Token'], undefined)
+
+    const prefetchedRes = await api.loadJudgeSampleProject(undefined, 'direct-prefetched-jwt')
+    assert.equal(prefetchedRes.sample_pdf_filename, 'ShopEase_Project_Requirements.pdf')
+    assert.equal(captured[2]?.headers.Authorization, 'Bearer direct-prefetched-jwt')
+    assert.equal(captured[2]?.headers['X-Claim-Token'], undefined)
   })
 })

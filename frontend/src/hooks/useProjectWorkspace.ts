@@ -54,7 +54,12 @@ function formatErrorMessage(err: unknown, fallback: string): string {
 
 export function useProjectWorkspace() {
   const api = useBriefReadyApi()
-  const { status: authStatus } = useAuth()
+  const {
+    status: authStatus,
+    isDemoSession,
+    user,
+    consumePrefetchedJudgeSample,
+  } = useAuth()
 
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [activeWorkspace, setActiveWorkspace] = useState<ProjectWorkspace | null>(null)
@@ -82,6 +87,9 @@ export function useProjectWorkspace() {
   const generationAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
   const progressTimerRef = useRef<number | null>(null)
+  const autoLoadedDemoUserRef = useRef<string | null>(null)
+  const activeDemoUserIdRef = useRef<string | null>(null)
+  const activeWorkspaceId = activeWorkspace?.project.id ?? null
 
   const stopProgressTimer = useCallback(() => {
     if (progressTimerRef.current !== null && typeof window !== 'undefined') {
@@ -252,6 +260,10 @@ export function useProjectWorkspace() {
     if (authStatus === 'loading') {
       return
     }
+    if (isDemoSession && !activeWorkspaceId) {
+      // Wait for ShopEase single-shot auto-load so listProjects does not contend during entry.
+      return
+    }
     const canFetch = authStatus === 'authenticated' || Boolean(getStoredClaimToken())
     if (!canFetch) {
       return
@@ -261,7 +273,13 @@ export function useProjectWorkspace() {
       .listProjects()
       .then((response) => {
         if (!cancelled) {
-          setProjects(response.projects)
+          setProjects((prev) => {
+            let merged = response.projects
+            for (const item of prev) {
+              merged = upsertProjectSummary(merged, item)
+            }
+            return merged
+          })
         }
       })
       .catch((err) => {
@@ -272,7 +290,7 @@ export function useProjectWorkspace() {
     return () => {
       cancelled = true
     }
-  }, [api, authStatus])
+  }, [api, authStatus, isDemoSession, activeWorkspaceId])
 
   const startNewProject = useCallback(() => {
     cancelActiveGeneration()
@@ -555,14 +573,18 @@ export function useProjectWorkspace() {
     setInfoMessage(null)
     try {
       const res = await api.loadJudgeSampleProject()
+      const hasGenerated =
+        res.workspace.current_brief !== null && res.workspace.current_analysis_run !== null
       setActiveWorkspace(res.workspace)
       setWorkspaceRevision((rev) => rev + 1)
       setProjects((prev) => upsertProjectSummary(prev, res.workspace.project))
-      setActiveSection('request-input')
+      setActiveSection(hasGenerated ? 'results-dashboard' : 'request-input')
       setInfoMessage(
-        res.reused_project
-          ? `Loaded existing ShopEase sample project with verified ${res.sample_pdf_filename}.`
-          : `Created ShopEase sample project and extracted ${res.sample_pdf_filename}.`,
+        hasGenerated
+          ? `ShopEase sample project & brief ready with verified ${res.sample_pdf_filename}.`
+          : res.reused_project
+            ? `Loaded existing ShopEase sample project with verified ${res.sample_pdf_filename}.`
+            : `Created ShopEase sample project and extracted ${res.sample_pdf_filename}.`,
       )
     } catch (err) {
       setErrorMessage(formatErrorMessage(err, 'Failed to load ShopEase sample project.'))
@@ -570,6 +592,61 @@ export function useProjectWorkspace() {
       setIsLoadingSample(false)
     }
   }, [api, cancelActiveGeneration, isLoadingSample, resetAnalysisProgress])
+
+  useEffect(() => {
+    activeDemoUserIdRef.current =
+      authStatus === 'authenticated' && isDemoSession ? (user?.id ?? null) : null
+    if (authStatus !== 'authenticated' || !isDemoSession || !user?.id) {
+      autoLoadedDemoUserRef.current = null
+      return
+    }
+    if (autoLoadedDemoUserRef.current === user.id) {
+      return
+    }
+    const targetUserId = user.id
+    autoLoadedDemoUserRef.current = targetUserId
+
+    const pendingPrefetch = consumePrefetchedJudgeSample?.(targetUserId) ?? null
+    const samplePromise = pendingPrefetch ?? api.loadJudgeSampleProject()
+
+    void Promise.resolve().then(() => {
+      if (mountedRef.current && activeDemoUserIdRef.current === targetUserId) {
+        setIsLoadingSample(true)
+        setErrorMessage(null)
+      }
+    })
+
+    samplePromise
+      .then((res) => {
+        if (!mountedRef.current || activeDemoUserIdRef.current !== targetUserId) {
+          return
+        }
+        const hasGenerated =
+          res.workspace.current_brief !== null && res.workspace.current_analysis_run !== null
+        setActiveWorkspace(res.workspace)
+        setWorkspaceRevision((rev) => rev + 1)
+        setProjects((prev) => upsertProjectSummary(prev, res.workspace.project))
+        setActiveSection(hasGenerated ? 'results-dashboard' : 'request-input')
+        setInfoMessage(
+          hasGenerated
+            ? `ShopEase sample project & brief ready with verified ${res.sample_pdf_filename}.`
+            : `Loaded ShopEase sample project with verified ${res.sample_pdf_filename}.`,
+        )
+      })
+      .catch((err) => {
+        if (!mountedRef.current || activeDemoUserIdRef.current !== targetUserId) {
+          return
+        }
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          setErrorMessage(formatErrorMessage(err, 'Failed to load ShopEase sample project.'))
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current) {
+          setIsLoadingSample(false)
+        }
+      })
+  }, [authStatus, isDemoSession, user?.id, consumePrefetchedJudgeSample, api])
 
   const dismissMessages = useCallback(() => {
     setErrorMessage(null)

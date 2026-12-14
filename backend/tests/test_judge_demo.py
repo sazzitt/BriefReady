@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from contextlib import asynccontextmanager
@@ -38,7 +39,10 @@ from app.services.judge_demo_service import (
     SHOPEASE_SAMPLE_TITLE,
     JudgeDemoRateLimiter,
     JudgeDemoService,
+    _build_precomputed_shopease_pipeline,
+    clear_judge_demo_caches,
 )
+from app.services.project_service import ProjectPersistenceService
 
 
 def _make_user(user_id=None, email="judge@demo.example"):
@@ -339,3 +343,158 @@ class TestJudgeDemoService:
         assert res.reused_project is True
         assert res.reused_document is False
         document_service.upload_and_extract.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_cached_judge_session_reuses_token_without_bypassing_rate_limiter(self) -> None:
+        clear_judge_demo_caches()
+        try:
+            demo_uid = uuid4()
+            user_record = _make_user(demo_uid, email="judge-cached@briefready.test")
+            demo_settings = Settings(
+                _env_file=None,
+                supabase_url="https://example.supabase.co",
+                supabase_anon_key="anon-public-key",
+                judge_demo_email="judge-cached@briefready.test",
+                judge_demo_password="very-secret-demo-password",
+            )
+            mock_http = AsyncMock(spec=httpx.AsyncClient)
+
+            async def _slow_token_post(*_args, **_kwargs):
+                await asyncio.sleep(0.02)
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "cached.jwt.token",
+                        "refresh_token": "cached-refresh-token",
+                        "token_type": "bearer",
+                        "expires_in": 3600,
+                    },
+                )
+
+            mock_http.post.side_effect = _slow_token_post
+            verifier = AsyncMock()
+            verifier.verify_token.return_value = VerifiedJWTClaims(
+                user_id=demo_uid,
+                email="judge-cached@briefready.test",
+                full_name="Hackathon Judge",
+            )
+            users_repo = AsyncMock()
+            users_repo.sync_authenticated_user.return_value = user_record
+
+            limiter = JudgeDemoRateLimiter(
+                max_requests=2, window_seconds=60, use_shared_store=False
+            )
+            service = JudgeDemoService(
+                app_settings=demo_settings,
+                jwt_verifier=verifier,
+                users_repo=users_repo,
+                http_client=mock_http,
+                rate_limiter=limiter,
+                use_session_cache=True,
+            )
+
+            # Two concurrent logins coalesce onto ONE upstream GoTrue request
+            first, second = await asyncio.gather(
+                service.authenticate_judge_demo(client_ip="198.51.100.7"),
+                service.authenticate_judge_demo(client_ip="198.51.100.7"),
+            )
+            assert first.access_token == "cached.jwt.token"
+            assert second.access_token == "cached.jwt.token"
+            mock_http.post.assert_awaited_once()
+            verifier.verify_token.assert_awaited_once()
+            users_repo.sync_authenticated_user.assert_awaited_once()
+
+            # Third call from same IP still enforces rate limiting despite cached session
+            with pytest.raises(RateLimitExceededError):
+                await service.authenticate_judge_demo(client_ip="198.51.100.7")
+
+            # Another IP hits the warm cached session with ZERO upstream calls
+            third = await service.authenticate_judge_demo(client_ip="198.51.100.8")
+            assert third.access_token == "cached.jwt.token"
+            mock_http.post.assert_awaited_once()
+        finally:
+            clear_judge_demo_caches()
+
+    def test_precomputed_shopease_pipeline_matches_source_grounding_invariants(self) -> None:
+        from pypdf import PdfReader
+
+        pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(DEFAULT_SHOPEASE_PDF_PATH).pages)
+        doc_id = uuid4()
+        pipeline = _build_precomputed_shopease_pipeline(doc_id)
+
+        assert pipeline.brief.title == SHOPEASE_SAMPLE_TITLE
+        assert pipeline.analysis.total_requirements == len(pipeline.analysis.requirements)
+        assert len(pipeline.clarifications) >= 3
+        assert len(pipeline.deliverables) >= 5
+
+        for req in pipeline.analysis.requirements:
+            if req.source_type == "DOCUMENT":
+                assert req.source_document_id == doc_id
+                assert req.source_page == 1
+                assert req.source_text and req.source_text in pdf_text
+            elif req.source_type == "USER_INPUT":
+                assert req.source_document_id is None
+                assert req.source_text and req.source_text in SHOPEASE_SAMPLE_PROMPT
+            else:
+                assert req.source_type == "AI_INFERRED"
+                assert req.is_inferred is True
+                assert req.source_document_id is None
+                assert req.source_page is None
+
+    @pytest.mark.anyio
+    async def test_load_shopease_seeds_precomputed_brief_single_tx_without_llm(self, monkeypatch) -> None:
+        @asynccontextmanager
+        async def _fake_tx(**_kwargs):
+            yield MagicMock()
+
+        monkeypatch.setattr(judge_demo_module, "tenant_transaction", _fake_tx)
+
+        pdf_bytes = DEFAULT_SHOPEASE_PDF_PATH.read_bytes()
+        expected_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+
+        demo_uid = uuid4()
+        caller = AuthenticatedCaller(
+            claims=VerifiedJWTClaims(user_id=demo_uid, email="judge@demo.test", full_name="Judge"),
+            user=_make_user(demo_uid, email="judge@demo.test"),
+        )
+        project = _make_project(demo_uid, status="DRAFT")
+        verified_doc = _make_doc(project.id, sha256=expected_sha256)
+
+        projects_repo = AsyncMock()
+        projects_repo.list_for_actor.return_value = [project]
+
+        documents_repo = AsyncMock()
+        documents_repo.list_for_project.return_value = [verified_doc]
+
+        document_service = AsyncMock()
+        pipeline_service = MagicMock()
+        pipeline_service.run_pipeline = AsyncMock(
+            side_effect=AssertionError("AI LLM pipeline must NOT run synchronously during Judge load!")
+        )
+
+        seeded_workspace = ProjectWorkspaceResponse(
+            project=ProjectSummaryResponse.from_record(project),
+            documents=[DocumentSummaryResponse.from_record(verified_doc)],
+        )
+        concrete_project_service = ProjectPersistenceService(
+            pipeline_service=pipeline_service,
+            brief_service=MagicMock(),
+            projects_repo=projects_repo,
+            documents_repo=documents_repo,
+        )
+        concrete_project_service._briefs_repo = AsyncMock()
+        concrete_project_service._briefs_repo.get_current_for_project.return_value = None
+        concrete_project_service._persist_pipeline_snapshot = AsyncMock(return_value=seeded_workspace)  # type: ignore[method-assign]
+
+        service = JudgeDemoService(
+            projects_repo=projects_repo,
+            documents_repo=documents_repo,
+            document_service=document_service,
+            project_service=concrete_project_service,
+        )
+
+        res = await service.load_shopease_sample_project(caller)
+        assert res.reused_project is True
+        assert res.reused_document is True
+        concrete_project_service._persist_pipeline_snapshot.assert_awaited_once()
+        pipeline_service.run_pipeline.assert_not_called()
