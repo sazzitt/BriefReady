@@ -62,6 +62,7 @@ _MIN_REMAINING_TOKEN_SECONDS = 120.0
 _SAMPLE_PDF_CACHE: dict[Path, tuple[bytes, str]] = {}
 _JUDGE_SESSION_CACHE: dict[tuple[str, str, int], tuple[JudgeDemoLoginResponse, float]] = {}
 _JUDGE_REFRESH_LOCKS: dict[tuple[int, str, str, int], asyncio.Lock] = {}
+_SAMPLE_LOAD_LOCKS: dict[tuple[int, UUID], asyncio.Lock] = {}
 _JUDGE_HTTP_CLIENTS: dict[tuple[int, float], httpx.AsyncClient] = {}
 
 
@@ -70,6 +71,19 @@ def clear_judge_demo_caches() -> None:
     _SAMPLE_PDF_CACHE.clear()
     _JUDGE_SESSION_CACHE.clear()
     _JUDGE_REFRESH_LOCKS.clear()
+    _SAMPLE_LOAD_LOCKS.clear()
+
+
+def _get_sample_load_lock(user_id: UUID) -> asyncio.Lock:
+    loop_id = id(asyncio.get_running_loop())
+    lock_key = (loop_id, user_id)
+    lock = _SAMPLE_LOAD_LOCKS.get(lock_key)
+    if lock is None:
+        if len(_SAMPLE_LOAD_LOCKS) > 512:
+            _SAMPLE_LOAD_LOCKS.clear()
+        lock = asyncio.Lock()
+        _SAMPLE_LOAD_LOCKS[lock_key] = lock
+    return lock
 
 
 def _get_judge_http_client(timeout_seconds: float = 15.0) -> httpx.AsyncClient:
@@ -238,13 +252,17 @@ class JudgeDemoService:
                 ),
             )
 
-        await self._rate_limiter.check_and_record_async(f"judge_demo_login:{client_ip}")
-
+        actor_rate_key = f"judge_demo_login:{client_ip}"
         cache_key = (supabase_url, demo_email.lower(), get_pool_epoch())
         if self._use_session_cache:
             cached = _JUDGE_SESSION_CACHE.get(cache_key)
             if cached is not None and cached[1] > time.monotonic():
+                # Keep sliding-window per-IP throttle active in-memory on verified cache hits
+                # without adding a ~1.3s remote PostgreSQL transaction per repeat click.
+                self._rate_limiter.check_local(actor_rate_key)
                 return cached[0]
+
+        await self._rate_limiter.check_and_record_async(actor_rate_key)
 
         lock = _get_refresh_lock(cache_key)
         async with lock:
@@ -261,16 +279,36 @@ class JudgeDemoService:
             }
             payload = {"email": demo_email, "password": demo_password}
 
-            try:
-                client = self._http_client or _get_judge_http_client(timeout_seconds=15.0)
-                response = await client.post(
-                    token_url, headers=headers, json=payload, timeout=15.0
-                )
-            except httpx.HTTPError as exc:
-                logger.warning("Judge demo Supabase token exchange error: type=%s", type(exc).__name__)
-                raise ServiceUnavailableError(
-                    message="Authentication service is temporarily unavailable.",
-                ) from exc
+            client = self._http_client or _get_judge_http_client(timeout_seconds=15.0)
+            response: httpx.Response | None = None
+            for attempt in range(1, 3):
+                try:
+                    response = await client.post(
+                        token_url, headers=headers, json=payload, timeout=15.0
+                    )
+                except httpx.HTTPError as exc:
+                    logger.warning(
+                        "Judge demo Supabase token exchange error: type=%s attempt=%d/2",
+                        type(exc).__name__,
+                        attempt,
+                    )
+                    if attempt == 1:
+                        await asyncio.sleep(0.4)
+                        continue
+                    raise ServiceUnavailableError(
+                        message="Authentication service is temporarily unavailable.",
+                    ) from exc
+
+                if response.status_code in {500, 502, 503, 504} and attempt == 1:
+                    logger.warning(
+                        "Judge demo Supabase token exchange transient status=%d; retrying",
+                        response.status_code,
+                    )
+                    await asyncio.sleep(0.4)
+                    continue
+                break
+
+            assert response is not None
 
             if response.status_code != 200:
                 logger.warning(
@@ -352,6 +390,15 @@ class JudgeDemoService:
         self, caller: AuthenticatedCaller
     ) -> JudgeSampleProjectResponse:
         """Create or reuse the isolated ShopEase sample project and verified PDF document."""
+        assert self._document_service is not None
+        assert self._project_service is not None
+
+        async with _get_sample_load_lock(caller.user.id):
+            return await self._load_shopease_sample_project_locked(caller)
+
+    async def _load_shopease_sample_project_locked(
+        self, caller: AuthenticatedCaller
+    ) -> JudgeSampleProjectResponse:
         assert self._document_service is not None
         assert self._project_service is not None
 

@@ -56,6 +56,77 @@ export interface ListBriefVersionsParams {
   offset?: number
 }
 
+const TRANSIENT_RETRY_CODES = new Set([
+  'NETWORK_ERROR',
+  'REQUEST_TIMEOUT',
+  'SERVICE_UNAVAILABLE',
+])
+
+function isRecoverableColdStartError(err: unknown): boolean {
+  if (!(err instanceof Error)) {
+    return false
+  }
+  if (err.name === 'AbortError') {
+    return false
+  }
+  const maybeApi = err as { status?: unknown; code?: unknown }
+  const status = typeof maybeApi.status === 'number' ? maybeApi.status : null
+  const code = typeof maybeApi.code === 'string' ? maybeApi.code : null
+  if (status === 401 || status === 403 || status === 404 || status === 422 || status === 429) {
+    return false
+  }
+  return (
+    status === 0 ||
+    status === 408 ||
+    status === 502 ||
+    status === 503 ||
+    (code !== null && TRANSIENT_RETRY_CODES.has(code))
+  )
+}
+
+function waitAbortableMs(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    return signal?.aborted
+      ? Promise.reject(new DOMException('Request aborted', 'AbortError'))
+      : Promise.resolve()
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Request aborted', 'AbortError'))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('Request aborted', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function withTransientRetry<T>(
+  operation: () => Promise<T>,
+  options?: { maxRetries?: number; retryDelayMs?: number; signal?: AbortSignal },
+): Promise<T> {
+  const maxRetries = options?.maxRetries ?? 1
+  const retryDelayMs = options?.retryDelayMs ?? 1000
+  let attempt = 0
+  while (true) {
+    try {
+      return await operation()
+    } catch (err) {
+      if (attempt >= maxRetries || options?.signal?.aborted || !isRecoverableColdStartError(err)) {
+        throw err
+      }
+      attempt += 1
+      await waitAbortableMs(retryDelayMs, options?.signal)
+    }
+  }
+}
+
 export function createBriefReadyApi(client: ApiClient) {
   return {
     getHealth(signal?: AbortSignal): Promise<HealthResponse> {
@@ -107,10 +178,15 @@ export function createBriefReadyApi(client: ApiClient) {
         search.set('offset', String(params.offset))
       }
       const suffix = search.toString() ? `?${search.toString()}` : ''
-      return client.request<ProjectListResponse>(`/api/v1/projects${suffix}`, {
-        method: 'GET',
-        signal,
-      })
+      return withTransientRetry(
+        () =>
+          client.request<ProjectListResponse>(`/api/v1/projects${suffix}`, {
+            method: 'GET',
+            timeoutMs: 60_000,
+            signal,
+          }),
+        { signal },
+      )
     },
 
     createProject(
@@ -137,10 +213,15 @@ export function createBriefReadyApi(client: ApiClient) {
     },
 
     getProjectWorkspace(projectId: string, signal?: AbortSignal): Promise<ProjectWorkspace> {
-      return client.request<ProjectWorkspace>(`/api/v1/projects/${projectId}`, {
-        method: 'GET',
-        signal,
-      })
+      return withTransientRetry(
+        () =>
+          client.request<ProjectWorkspace>(`/api/v1/projects/${projectId}`, {
+            method: 'GET',
+            timeoutMs: 60_000,
+            signal,
+          }),
+        { signal },
+      )
     },
 
     updateProject(
@@ -593,12 +674,17 @@ export function createBriefReadyApi(client: ApiClient) {
     },
 
     loginAsJudgeDemo(signal?: AbortSignal): Promise<JudgeDemoLoginResponse> {
-      return client.request<JudgeDemoLoginResponse>('/api/v1/auth/judge-demo', {
-        method: 'POST',
-        includeAuth: false,
-        includeClaimToken: false,
-        signal,
-      })
+      return withTransientRetry(
+        () =>
+          client.request<JudgeDemoLoginResponse>('/api/v1/auth/judge-demo', {
+            method: 'POST',
+            includeAuth: false,
+            includeClaimToken: false,
+            timeoutMs: 75_000,
+            signal,
+          }),
+        { signal },
+      )
     },
 
     loadJudgeSampleProject(
@@ -606,16 +692,20 @@ export function createBriefReadyApi(client: ApiClient) {
       accessTokenOverride?: string | null,
     ): Promise<JudgeSampleProjectResponse> {
       const normalizedOverride = accessTokenOverride?.trim()
-      return client.request<JudgeSampleProjectResponse>('/api/v1/projects/judge-sample', {
-        method: 'POST',
-        includeAuth: !normalizedOverride,
-        headers: normalizedOverride
-          ? { Authorization: `Bearer ${normalizedOverride}` }
-          : undefined,
-        includeClaimToken: false,
-        timeoutMs: 120_000,
-        signal,
-      })
+      return withTransientRetry(
+        () =>
+          client.request<JudgeSampleProjectResponse>('/api/v1/projects/judge-sample', {
+            method: 'POST',
+            includeAuth: !normalizedOverride,
+            headers: normalizedOverride
+              ? { Authorization: `Bearer ${normalizedOverride}` }
+              : undefined,
+            includeClaimToken: false,
+            timeoutMs: 90_000,
+            signal,
+          }),
+        { signal },
+      )
     },
   }
 }

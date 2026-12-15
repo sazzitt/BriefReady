@@ -75,6 +75,7 @@ export function App() {
     isClaiming,
     mutatingIds,
     errorMessage,
+    retryAction,
     infoMessage,
     setActiveSection,
     startNewProject,
@@ -372,6 +373,8 @@ export function App() {
             <WorkspaceNotice
               variant="error"
               message={errorMessage}
+              onRetry={retryAction?.onRetry}
+              retryLabel={retryAction?.label}
               onDismiss={dismissMessages}
             />
           ) : null}

@@ -179,6 +179,17 @@ class PipelineService:
                 return model.strip()
         return None
 
+    def _get_groq_tpm_pacing_seconds(self) -> float:
+        """Return inter-stage pacing delay when running standalone Groq (8k TPM free tier)."""
+        from app.services.groq_analyzer import GroqAIAnalyzer
+
+        engine = getattr(self._analysis_service, "_analyzer", None)
+        if type(engine) is GroqAIAnalyzer:
+            backoff = getattr(engine, "_retry_backoff_seconds", 0.0)
+            if isinstance(backoff, (int, float)) and backoff > 0.0:
+                return min(1.5, float(backoff) * 2.0)
+        return 0.0
+
     async def run_pipeline(
         self,
         request: ClientRequest,
@@ -192,68 +203,122 @@ class PipelineService:
         # Step 1: Requirement extraction and classification
         await self._emit_stage(stage_callback, "analyzing_requirements")
         t_analyze = time.perf_counter()
-        if document_contexts:
-            sig = inspect.signature(self._analysis_service.analyze_client_request)
-            if "document_contexts" in sig.parameters:
-                analysis = await self._analysis_service.analyze_client_request(
-                    request, document_contexts=document_contexts
-                )
+        logger.info("Pipeline stage started: stage=analyze")
+        try:
+            if document_contexts:
+                sig = inspect.signature(self._analysis_service.analyze_client_request)
+                if "document_contexts" in sig.parameters:
+                    analysis = await self._analysis_service.analyze_client_request(
+                        request, document_contexts=document_contexts
+                    )
+                else:
+                    analysis = await self._analysis_service.analyze_client_request(request)
             else:
                 analysis = await self._analysis_service.analyze_client_request(request)
-        else:
-            analysis = await self._analysis_service.analyze_client_request(request)
+        except Exception as exc:
+            logger.warning(
+                "Pipeline stage failed: stage=analyze duration_ms=%.1f error_type=%s",
+                (time.perf_counter() - t_analyze) * 1000,
+                type(exc).__name__,
+            )
+            raise
         logger.info(
             "Pipeline stage completed: stage=analyze duration_ms=%.1f requirements=%d",
             (time.perf_counter() - t_analyze) * 1000,
             len(analysis.requirements),
         )
 
-        # Step 2 + 3: Run clarifications in parallel with brief -> deliverables chain
+        # Step 2 + 3: Run clarifications in parallel with brief -> deliverables on high-TPM
+        # engines (Gemini / failover), or pace sequentially on standalone Groq to stay under 8k TPM.
         await self._emit_stage(stage_callback, "identifying_artifacts")
-        t_clarif_start = time.perf_counter()
+        pacing_seconds = self._get_groq_tpm_pacing_seconds()
 
         async def _run_clarifications():
-            resp = await self._clarification_service.generate_clarifications(
-                ClarificationsRequest(
-                    analysis=analysis,
-                    project_context=request.project_context,
+            t_clarif = time.perf_counter()
+            logger.info("Pipeline stage started: stage=clarifications")
+            try:
+                resp = await self._clarification_service.generate_clarifications(
+                    ClarificationsRequest(
+                        analysis=analysis,
+                        project_context=request.project_context,
+                    )
                 )
-            )
+            except Exception as exc:
+                logger.warning(
+                    "Pipeline stage failed: stage=clarifications duration_ms=%.1f error_type=%s",
+                    (time.perf_counter() - t_clarif) * 1000,
+                    type(exc).__name__,
+                )
+                raise
             logger.info(
                 "Pipeline stage completed: stage=clarifications duration_ms=%.1f count=%d",
-                (time.perf_counter() - t_clarif_start) * 1000,
+                (time.perf_counter() - t_clarif) * 1000,
                 len(resp.questions),
             )
             return resp
 
-        async def _run_brief_then_deliverables():
+        async def _run_brief():
             t_brief = time.perf_counter()
-            brief_res = await self._brief_service.generate_brief(
-                ProjectBriefRequest(
-                    analysis=analysis,
-                    project_context=request.project_context,
+            logger.info("Pipeline stage started: stage=brief")
+            try:
+                brief_res = await self._brief_service.generate_brief(
+                    ProjectBriefRequest(
+                        analysis=analysis,
+                        project_context=request.project_context,
+                    )
                 )
-            )
+            except Exception as exc:
+                logger.warning(
+                    "Pipeline stage failed: stage=brief duration_ms=%.1f error_type=%s",
+                    (time.perf_counter() - t_brief) * 1000,
+                    type(exc).__name__,
+                )
+                raise
             logger.info(
                 "Pipeline stage completed: stage=brief duration_ms=%.1f",
                 (time.perf_counter() - t_brief) * 1000,
             )
+            return brief_res
+
+        async def _run_deliverables(brief_res: ProjectBrief):
             await self._emit_stage(stage_callback, "generating_brief")
             t_del = time.perf_counter()
-            del_res = await self._deliverables_service.generate_deliverables(
-                DeliverablesRequest(analysis=analysis, project_brief=brief_res)
-            )
+            logger.info("Pipeline stage started: stage=deliverables")
+            try:
+                del_res = await self._deliverables_service.generate_deliverables(
+                    DeliverablesRequest(analysis=analysis, project_brief=brief_res)
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Pipeline stage failed: stage=deliverables duration_ms=%.1f error_type=%s",
+                    (time.perf_counter() - t_del) * 1000,
+                    type(exc).__name__,
+                )
+                raise
             logger.info(
                 "Pipeline stage completed: stage=deliverables duration_ms=%.1f count=%d",
                 (time.perf_counter() - t_del) * 1000,
                 len(del_res.deliverables),
             )
-            return brief_res, del_res
+            return del_res
 
-        clarifications_response, (brief, deliverables_response) = await asyncio.gather(
-            _run_clarifications(),
-            _run_brief_then_deliverables(),
-        )
+        if pacing_seconds > 0.0:
+            await asyncio.sleep(pacing_seconds)
+            brief = await _run_brief()
+            await asyncio.sleep(pacing_seconds)
+            deliverables_response = await _run_deliverables(brief)
+            await asyncio.sleep(pacing_seconds)
+            clarifications_response = await _run_clarifications()
+        else:
+            async def _run_brief_then_deliverables():
+                brief_res = await _run_brief()
+                del_res = await _run_deliverables(brief_res)
+                return brief_res, del_res
+
+            clarifications_response, (brief, deliverables_response) = await asyncio.gather(
+                _run_clarifications(),
+                _run_brief_then_deliverables(),
+            )
 
         # Step 4: Cross-artifact referential integrity verification
         await self._emit_stage(stage_callback, "preparing_results")

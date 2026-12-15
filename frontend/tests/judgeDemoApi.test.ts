@@ -290,4 +290,97 @@ describe('Judge Demo API client methods', () => {
     assert.equal(activeWorkspace?.current_brief?.brief.title, 'ShopEase E-Commerce Platform')
     assert.equal(activeWorkspace?.current_analysis_run?.analysis.total_requirements, 1)
   })
+
+  it('retries transient cold-start 503/network failures once on judge login and sample load while failing fast on 401/429', async () => {
+    let loginCalls = 0
+    let sampleCalls = 0
+    let unauthCalls = 0
+
+    const client = createApiClient({
+      baseUrl: 'https://briefready.example.com',
+      getAccessToken: async () => 'judge-jwt',
+      fetchImpl: async (input) => {
+        const url = String(input)
+        if (url.endsWith('/auth/judge-demo')) {
+          loginCalls += 1
+          if (loginCalls === 1) {
+            return new Response(
+              JSON.stringify({
+                error: { code: 'SERVICE_UNAVAILABLE', message: 'Waking up', details: null },
+              }),
+              { status: 503, headers: { 'Content-Type': 'application/json' } },
+            )
+          }
+          return new Response(
+            JSON.stringify({
+              access_token: 'judge-jwt',
+              refresh_token: 'judge-refresh',
+              token_type: 'bearer',
+              expires_in: 3600,
+              user_id: 'judge-uid',
+              email: 'judge@demo.test',
+              full_name: 'Judge',
+              is_demo: true,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.endsWith('/projects/judge-sample')) {
+          sampleCalls += 1
+          if (sampleCalls === 1) {
+            throw new TypeError('Failed to fetch')
+          }
+          return new Response(
+            JSON.stringify({
+              workspace: {
+                project: {
+                  id: 'judge-proj-retry',
+                  title: 'ShopEase E-Commerce Platform',
+                  original_text: 'Build an e-commerce website called ShopEase.',
+                  project_context: 'ShopEase responsive e-commerce web application',
+                  status: 'DRAFT',
+                  approval_status: 'NONE',
+                  is_anonymous: false,
+                  claim_expires_at: null,
+                  created_at: '2026-12-14T00:00:00Z',
+                  updated_at: '2026-12-14T00:00:00Z',
+                },
+                current_analysis_run: null,
+                clarifications: [],
+                current_brief: null,
+                deliverables: [],
+                documents: [],
+              },
+              reused_project: false,
+              reused_document: false,
+              sample_pdf_filename: 'ShopEase_Project_Requirements.pdf',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.endsWith('/projects')) {
+          unauthCalls += 1
+          return new Response(
+            JSON.stringify({
+              error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Rate limited', details: null },
+            }),
+            { status: 429, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        throw new Error(`Unexpected URL: ${url}`)
+      },
+    })
+
+    const api = createBriefReadyApi(client)
+    const loginRes = await api.loginAsJudgeDemo()
+    assert.equal(loginCalls, 2)
+    assert.equal(loginRes.user_id, 'judge-uid')
+
+    const sampleRes = await api.loadJudgeSampleProject()
+    assert.equal(sampleCalls, 2)
+    assert.equal(sampleRes.workspace.project.id, 'judge-proj-retry')
+
+    await assert.rejects(() => api.listProjects())
+    assert.equal(unauthCalls, 1)
+  })
 })

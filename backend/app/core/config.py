@@ -126,10 +126,10 @@ class Settings(BaseSettings):
         description="Reasoning effort for Groq reasoning models (e.g. openai/gpt-oss-*) to prevent token exhaustion.",
     )
     groq_retry_attempts: int = Field(
-        default=2,
+        default=3,
         ge=1,
-        le=3,
-        description="Total completion attempts for transient Groq connection/5xx/JSON truncation errors.",
+        le=4,
+        description="Total completion attempts for transient Groq connection/429/5xx/JSON truncation errors.",
     )
 
     # Client document upload, extraction, and private storage limits

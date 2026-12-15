@@ -9,13 +9,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import asyncpg
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import ActorContext, get_actor_context
 from app.core.auth import VerifiedJWTClaims
-from app.core.exceptions import AIProviderTimeoutError, ServiceUnavailableError
+from app.core.exceptions import AIProviderError, AIProviderTimeoutError, ServiceUnavailableError
 from app.main import app
 from app.repositories import DbActor, ProjectRecord, UserRecord
 from app.schemas.analysis import AnalysisResponse
@@ -241,7 +242,7 @@ class TestPipelineOverlapAndRetryBounds:
         assert captured_kwargs["max_retries"] == 0
         assert isinstance(analyzer, GroqAIAnalyzer)
 
-        assert groq_module._compute_backoff_delay(1, 0.5, "45", max_seconds=3.0) == pytest.approx(15.0)
+        assert groq_module._compute_backoff_delay(1, 0.5, "45", max_seconds=3.0) == pytest.approx(25.0)
         assert groq_module._compute_backoff_delay(1, 0.5, "4", max_seconds=3.0) == pytest.approx(4.0)
         assert groq_module._compute_backoff_delay(3, 1.0, None, max_seconds=3.0) == pytest.approx(3.0)
 
@@ -502,6 +503,237 @@ class TestGenerationJobRoutesAndLifecycle:
                 assert completed_body is not None
                 assert completed_body["workspace"]["project"]["id"] == str(project_id)
                 assert attempt_num == 2
+        finally:
+            manager.clear_for_tests()
+            app.dependency_overrides.clear()
+
+    @pytest.mark.anyio
+    async def test_groq_analyze_request_recovers_after_schema_error_plus_grounding_retry(
+        self,
+    ) -> None:
+        import json
+
+        submitted = "Users can register and reset passwords."
+        malformed_payload = {"unexpected": "shape"}
+        ungrounded_payload = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "User Registration",
+                    "description": "Allow registration.",
+                    "status": "CONFIRMED",
+                    "source_text": "Completely invented quote absent from request",
+                    "clarification_needed": False,
+                    "source_type": "USER_INPUT",
+                }
+            ],
+            "total_requirements": 1,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        grounded_payload = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "User Registration",
+                    "description": "Allow registration and password reset.",
+                    "status": "CONFIRMED",
+                    "source_text": "Users can register and reset passwords.",
+                    "clarification_needed": False,
+                    "source_type": "USER_INPUT",
+                }
+            ],
+            "total_requirements": 1,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+
+        def _comp(obj):
+            return SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=json.dumps(obj)))]
+            )
+
+        create_mock = AsyncMock(
+            side_effect=[
+                _comp(malformed_payload),
+                _comp(ungrounded_payload),
+                _comp(grounded_payload),
+            ]
+        )
+        client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create_mock))
+        )
+        analyzer = GroqAIAnalyzer(
+            api_key="test-key",
+            client=client,
+            max_attempts=2,
+            retry_backoff_seconds=0.0,
+        )
+        result = await analyzer.analyze_request(ClientRequest(original_text=submitted))
+        assert result.total_requirements == 1
+        assert create_mock.await_count == 3
+
+        # Pure repeated grounding failures without schema errors still fail at exact max_attempts=2
+        grounding_fail_mock = AsyncMock(
+            side_effect=[_comp(ungrounded_payload), _comp(ungrounded_payload)]
+        )
+        client_fail = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=grounding_fail_mock))
+        )
+        analyzer_fail = GroqAIAnalyzer(
+            api_key="test-key",
+            client=client_fail,
+            max_attempts=2,
+            retry_backoff_seconds=0.0,
+        )
+        with pytest.raises(AIProviderError, match="ungrounded source evidence"):
+            await analyzer_fail.analyze_request(ClientRequest(original_text=submitted))
+        assert grounding_fail_mock.await_count == 2
+
+    @pytest.mark.anyio
+    async def test_pipeline_paces_standalone_groq_stages_sequentially_to_prevent_tpm_bursts(
+        self, monkeypatch
+    ) -> None:
+        call_order: list[str] = []
+        sleeps: list[float] = []
+
+        async def _fake_sleep(sec: float) -> None:
+            sleeps.append(sec)
+
+        monkeypatch.setattr("app.services.pipeline_service.asyncio.sleep", _fake_sleep)
+
+        mock_cli = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock()))
+        )
+        groq_engine = GroqAIAnalyzer(
+            api_key="test-key",
+            client=mock_cli,
+            retry_backoff_seconds=0.25,
+        )
+        sample_analysis = _make_sample_analysis("Support email sign-up and login.")
+
+        async def _analyze(req, *, document_contexts=None):
+            call_order.append("analyze")
+            return sample_analysis
+
+        async def _brief(req):
+            call_order.append("brief")
+            return _make_sample_brief()
+
+        async def _deliv(req):
+            call_order.append("deliverables")
+            return _make_sample_deliverables()
+
+        async def _clarif(analysis, *, project_context=None):
+            call_order.append("clarifications")
+            return _make_sample_clarifications()
+
+        groq_engine.analyze_request = _analyze  # type: ignore[method-assign]
+        groq_engine.generate_brief = _brief  # type: ignore[method-assign]
+        groq_engine.generate_deliverables = _deliv  # type: ignore[method-assign]
+        groq_engine.generate_clarifications = _clarif  # type: ignore[method-assign]
+
+        pipeline = PipelineService(
+            analysis_service=AnalysisService(analyzer=groq_engine),
+            clarification_service=ClarificationService(generator=groq_engine),
+            brief_service=BriefService(generator=groq_engine),
+            deliverables_service=DeliverablesService(generator=groq_engine),
+        )
+        await pipeline.run_pipeline(
+            ClientRequest(original_text="Support email sign-up and login.")
+        )
+        assert call_order == ["analyze", "brief", "deliverables", "clarifications"]
+        assert sleeps == [0.5, 0.5, 0.5]
+
+    def test_generation_job_handles_stage_failures_postgres_error_and_watchdog_timeout(
+        self,
+    ) -> None:
+        owner_id = uuid4()
+        project_id = uuid4()
+        now = datetime.now(timezone.utc)
+        owned_project = ProjectRecord(
+            id=project_id,
+            user_id=owner_id,
+            claim_expires_at=None,
+            title="ShopEase Sample",
+            original_text="Build ShopEase store.",
+            project_context="Web Application",
+            status="DRAFT",
+            approval_status="NONE",
+            created_at=now,
+            updated_at=now,
+        )
+        actor = ActorContext(
+            user=UserRecord(
+                id=owner_id,
+                email="owner@briefready.test",
+                full_name="Owner",
+                created_at=now,
+                updated_at=now,
+            ),
+            claims=VerifiedJWTClaims(
+                user_id=owner_id, email="owner@briefready.test", full_name="Owner"
+            ),
+        )
+        projects_repo = AsyncMock()
+        projects_repo.get_by_id.return_value = owned_project
+
+        mode = {"kind": "postgres"}
+        project_service = AsyncMock()
+        project_service._projects_repo = projects_repo
+
+        async def _fail_mode(_actor, _pid, _payload=None, *, stage_callback=None):
+            if mode["kind"] == "postgres":
+                if stage_callback is not None:
+                    await stage_callback("preparing_results")
+                raise asyncpg.PostgresConnectionError("pool unavailable")
+            if mode["kind"] == "hang":
+                await asyncio.sleep(5.0)
+            raise AIProviderError(message="Stage 1 validation failed cleanly.")
+
+        project_service.generate_for_existing_project.side_effect = _fail_mode
+        manager = GenerationJobManager(max_job_duration_seconds=0.05)
+        job_service = GenerationJobService(project_service=project_service, job_manager=manager)
+        app.dependency_overrides[get_actor_context] = lambda: actor
+        app.dependency_overrides[get_generation_job_service] = lambda: job_service
+        try:
+            with TestClient(app) as client:
+                # 1. PostgreSQL persistence failure maps cleanly to SERVICE_UNAVAILABLE FAILED state
+                res_pg = client.post(f"/api/v1/projects/{project_id}/generate-jobs")
+                assert res_pg.status_code == 202
+                jid_pg = res_pg.json()["job_id"]
+                pg_failed = None
+                for _ in range(30):
+                    poll = client.get(f"/api/v1/projects/{project_id}/generate-jobs/{jid_pg}")
+                    if poll.json()["status"] == "FAILED":
+                        pg_failed = poll.json()
+                        break
+                    time.sleep(0.01)
+                assert pg_failed is not None
+                assert pg_failed["error_code"] == "SERVICE_UNAVAILABLE"
+                assert "No incomplete results were saved" in pg_failed["error_message"]
+                assert pg_failed["workspace"] is None
+
+                # 2. Hung job hits watchdog timeout instead of remaining stuck RUNNING forever
+                mode["kind"] = "hang"
+                res_hang = client.post(f"/api/v1/projects/{project_id}/generate-jobs")
+                assert res_hang.status_code == 202
+                jid_hang = res_hang.json()["job_id"]
+                hang_failed = None
+                for _ in range(30):
+                    poll = client.get(f"/api/v1/projects/{project_id}/generate-jobs/{jid_hang}")
+                    if poll.json()["status"] == "FAILED":
+                        hang_failed = poll.json()
+                        break
+                    time.sleep(0.02)
+                assert hang_failed is not None
+                assert hang_failed["error_code"] == "AI_PROVIDER_TIMEOUT"
+                assert hang_failed["stage"] == "failed"
+                assert hang_failed["workspace"] is None
         finally:
             manager.clear_for_tests()
             app.dependency_overrides.clear()

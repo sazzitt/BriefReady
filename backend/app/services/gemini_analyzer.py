@@ -162,6 +162,11 @@ class GeminiAIAnalyzer(StructuredJsonAIAnalyzer):
                     attempt,
                     self._max_attempts,
                 )
+                if has_next:
+                    delay = _compute_backoff_delay(attempt, self._retry_backoff_seconds)
+                    if delay > 0:
+                        await self._sleep(delay)
+                    continue
                 raise AIProviderTimeoutError() from exc
             except httpx.HTTPError as exc:
                 logger.warning(

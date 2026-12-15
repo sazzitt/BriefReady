@@ -20,6 +20,7 @@ export interface AuthContextValue {
   isConfigured: boolean
   isLoading: boolean
   isDemoSession: boolean
+  isSigningInAsJudge: boolean
   session: Session | null
   user: User | null
   error: string | null

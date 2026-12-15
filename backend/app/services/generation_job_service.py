@@ -9,6 +9,7 @@ import logging
 import time
 from uuid import UUID, uuid4
 
+import asyncpg
 from fastapi import Depends
 
 from app.core.exceptions import AppException, NotFoundError
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 _JOB_RETENTION_SECONDS = 900.0
 _MAX_RETAINED_FINISHED_JOBS = 200
+_DEFAULT_MAX_JOB_DURATION_SECONDS = 210.0
 _VALID_STAGES: frozenset[str] = frozenset(
     {
         "queued",
@@ -84,9 +86,10 @@ class _TrackedGenerationJob:
 class GenerationJobManager:
     """Tracks in-flight and recently completed analysis jobs per tenant & project."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_job_duration_seconds: float = _DEFAULT_MAX_JOB_DURATION_SECONDS) -> None:
         self._jobs: dict[UUID, _TrackedGenerationJob] = {}
         self._active_by_project: dict[tuple[str, UUID], UUID] = {}
+        self._max_job_duration_seconds = max(0.01, max_job_duration_seconds)
 
     def _prune_finished(self) -> None:
         now_mono = time.monotonic()
@@ -157,40 +160,97 @@ class GenerationJobManager:
                 job.updated_at = _now_utc()
 
         async def _run_job() -> None:
+            started_mono = time.monotonic()
+            logger.info(
+                "Generation job started: project_id=%s job_id=%s stage=%s",
+                project_id,
+                job_id,
+                job.stage,
+            )
             try:
-                workspace = await project_service.generate_for_existing_project(
-                    actor,
-                    project_id,
-                    payload,
-                    stage_callback=_on_stage,
+                workspace = await asyncio.wait_for(
+                    project_service.generate_for_existing_project(
+                        actor,
+                        project_id,
+                        payload,
+                        stage_callback=_on_stage,
+                    ),
+                    timeout=self._max_job_duration_seconds,
                 )
                 job.workspace = workspace
                 job.stage = "completed"
                 job.status = "COMPLETED"
                 job.updated_at = _now_utc()
+                logger.info(
+                    "Generation job completed: project_id=%s job_id=%s duration_ms=%.1f",
+                    project_id,
+                    job_id,
+                    (time.monotonic() - started_mono) * 1000,
+                )
+            except TimeoutError:
+                failed_stage = job.stage
+                job.status = "FAILED"
+                job.stage = "failed"
+                job.error_code = "AI_PROVIDER_TIMEOUT"
+                job.error_message = (
+                    "Analysis timed out before finishing all stages. "
+                    "Your existing project and documents are intact; please retry."
+                )
+                job.updated_at = _now_utc()
+                logger.warning(
+                    "Generation job hit watchdog timeout: project_id=%s job_id=%s failed_stage=%s duration_ms=%.1f",
+                    project_id,
+                    job_id,
+                    failed_stage,
+                    (time.monotonic() - started_mono) * 1000,
+                )
             except AppException as exc:
+                failed_stage = job.stage
                 job.status = "FAILED"
                 job.stage = "failed"
                 job.error_code = exc.code
                 job.error_message = exc.message
                 job.updated_at = _now_utc()
                 logger.warning(
-                    "Generation job failed cleanly: project_id=%s job_id=%s code=%s",
+                    "Generation job failed cleanly: project_id=%s job_id=%s failed_stage=%s code=%s duration_ms=%.1f",
                     project_id,
                     job_id,
+                    failed_stage,
                     exc.code,
+                    (time.monotonic() - started_mono) * 1000,
+                )
+            except asyncpg.PostgresError as exc:
+                failed_stage = job.stage
+                job.status = "FAILED"
+                job.stage = "failed"
+                job.error_code = "SERVICE_UNAVAILABLE"
+                job.error_message = (
+                    "Database persistence was temporarily unavailable. "
+                    "No incomplete results were saved; please retry."
+                )
+                job.updated_at = _now_utc()
+                logger.error(
+                    "Generation job database failure: project_id=%s job_id=%s failed_stage=%s error_type=%s duration_ms=%.1f",
+                    project_id,
+                    job_id,
+                    failed_stage,
+                    type(exc).__name__,
+                    (time.monotonic() - started_mono) * 1000,
                 )
             except Exception as exc:
+                failed_stage = job.stage
                 job.status = "FAILED"
                 job.stage = "failed"
                 job.error_code = "INTERNAL_SERVER_ERROR"
                 job.error_message = "Failed to generate project analysis. Please retry."
                 job.updated_at = _now_utc()
                 logger.error(
-                    "Unexpected generation job failure: project_id=%s job_id=%s error_type=%s",
+                    "Unexpected generation job failure: project_id=%s job_id=%s failed_stage=%s error_type=%s duration_ms=%.1f",
                     project_id,
                     job_id,
+                    failed_stage,
                     type(exc).__name__,
+                    (time.monotonic() - started_mono) * 1000,
                 )
             finally:
                 job.finished_monotonic = time.monotonic()

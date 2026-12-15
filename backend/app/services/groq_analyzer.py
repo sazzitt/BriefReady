@@ -649,7 +649,7 @@ def _compute_backoff_delay(
     retry_after_header: str | None = None,
     *,
     max_seconds: float = 3.0,
-    max_retry_after_seconds: float = 15.0,
+    max_retry_after_seconds: float = 25.0,
 ) -> float:
     """Compute bounded retry delay, honoring numeric Retry-After headers cleanly."""
     if base_seconds <= 0.0:
@@ -1275,8 +1275,12 @@ class StructuredJsonAIAnalyzer:
         )
 
         retry_feedback: str | None = None
-        for validation_attempt in range(1, self._max_attempts + 1):
-            has_next = validation_attempt < self._max_attempts
+        schema_bonus_available = self._max_attempts >= 2
+        effective_max_attempts = self._max_attempts
+        validation_attempt = 0
+        while validation_attempt < effective_max_attempts:
+            validation_attempt += 1
+            has_next = validation_attempt < effective_max_attempts
             user_prompt = (
                 f"{base_prompt}\n\n{retry_feedback}"
                 if retry_feedback is not None
@@ -1297,9 +1301,18 @@ class StructuredJsonAIAnalyzer:
                     self._model,
                     exc.error_count(),
                     validation_attempt,
-                    self._max_attempts,
+                    effective_max_attempts,
                 )
+                if not has_next and schema_bonus_available:
+                    effective_max_attempts += 1
+                    schema_bonus_available = False
+                    has_next = True
                 if has_next:
+                    if schema_bonus_available and validation_attempt == 1:
+                        # Reserve grounding-repair budget cleanly so one Pydantic formatting glitch
+                        # cannot consume the entire retry budget before grounding runs.
+                        effective_max_attempts += 1
+                        schema_bonus_available = False
                     retry_feedback = (
                         "CORRECTION REQUIRED: Previous JSON response failed schema validation "
                         "(check requirement counts, status values, and required fields). Return valid JSON."
@@ -1323,7 +1336,7 @@ class StructuredJsonAIAnalyzer:
                         self._model,
                         req_id,
                         validation_attempt,
-                        self._max_attempts,
+                        effective_max_attempts,
                     )
                 else:
                     logger.warning(
@@ -1332,7 +1345,7 @@ class StructuredJsonAIAnalyzer:
                         self._model,
                         req_id,
                         validation_attempt,
-                        self._max_attempts,
+                        effective_max_attempts,
                     )
                 if has_next:
                     bad_ids = ", ".join(issue[0] for issue in issues[:15])

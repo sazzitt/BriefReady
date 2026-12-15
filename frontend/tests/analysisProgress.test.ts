@@ -449,15 +449,15 @@ describe('Tracked generation job polling & timeout resilience', () => {
             error_message: null,
           }
         }
-        if (pollCalls === 2) {
-          // Transient network hiccup on poll #2 must not fail an active backend job
+        if (pollCalls >= 2 && pollCalls <= 5) {
+          // Up to 5 consecutive transient network hiccups must not fail an active backend job
           throw new BriefReadyApiError({
             status: 0,
             code: 'NETWORK_ERROR',
             message: 'Temporary network blip',
           })
         }
-        if (pollCalls === 3) {
+        if (pollCalls === 6) {
           // Elapsed ticks while backendSynced must advance seconds without overwriting backend stage
           progress = advancePipelineStageByElapsed(progress, 99)
           return {
@@ -518,7 +518,7 @@ describe('Tracked generation job polling & timeout resilience', () => {
     })
 
     assert.equal(ok, true)
-    assert.equal(pollCalls, 4)
+    assert.equal(pollCalls, 7)
     assert.equal(progress.status, 'completed')
     assert.equal(isGenerating, false)
     assert.equal(activeWorkspace?.project.id, 'proj-job-202')

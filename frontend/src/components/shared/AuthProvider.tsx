@@ -54,6 +54,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   )
   const [session, setSession] = useState<Session | null>(null)
   const [demoUserId, setDemoUserId] = useState<string | null>(() => readStoredDemoUserId())
+  const [isSigningInAsJudge, setIsSigningInAsJudge] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const judgeSignInInFlightRef = useRef<Promise<AuthActionResult> | null>(null)
@@ -222,6 +223,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
 
     const attempt = (async (): Promise<AuthActionResult> => {
+      setIsSigningInAsJudge(true)
       setError(null)
       try {
         if (
@@ -272,6 +274,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
         return { ok: false, error: message }
       } finally {
         judgeSignInInFlightRef.current = null
+        if (mountedRef.current) {
+          setIsSigningInAsJudge(false)
+        }
       }
     })()
 
@@ -311,6 +316,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       isConfigured: Boolean(supabase),
       isLoading: status === 'loading',
       isDemoSession,
+      isSigningInAsJudge,
       session,
       user: session?.user ?? null,
       error,
@@ -327,6 +333,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       status,
       supabase,
       isDemoSession,
+      isSigningInAsJudge,
       session,
       error,
       getAccessToken,

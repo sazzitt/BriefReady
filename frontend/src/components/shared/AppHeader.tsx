@@ -49,7 +49,15 @@ export function AppHeader({
   onClaimProject,
   onOpenAuthModal,
 }: AppHeaderProps) {
-  const { status, user, isDemoSession, signInAsJudge, signOut, isConfigured } = useAuth()
+  const {
+    status,
+    user,
+    isDemoSession,
+    isSigningInAsJudge,
+    signInAsJudge,
+    signOut,
+    isConfigured,
+  } = useAuth()
   const [signingInJudge, setSigningInJudge] = useState(false)
   const showClaimAction =
     Boolean(activeProject?.is_anonymous) &&
@@ -162,7 +170,7 @@ export function AppHeader({
             {isConfigured ? (
               <button
                 type="button"
-                disabled={signingInJudge}
+                disabled={signingInJudge || isSigningInAsJudge}
                 onClick={() => {
                   setSigningInJudge(true)
                   void signInAsJudge().finally(() => {
@@ -171,13 +179,19 @@ export function AppHeader({
                 }}
                 className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-champagne bg-primary px-2.5 py-1.5 text-[12px] font-medium text-ivory transition-colors hover:bg-sidebar-surface disabled:opacity-60 sm:px-3 sm:text-[13px]"
               >
-                {signingInJudge ? (
+                {signingInJudge || isSigningInAsJudge ? (
                   <Loader2 className="size-3.5 animate-spin text-champagne" aria-hidden="true" />
                 ) : (
                   <Sparkles className="size-3.5 text-champagne" aria-hidden="true" />
                 )}
-                <span className="sm:hidden">Judge Demo</span>
-                <span className="hidden sm:inline">Continue as Judge — One Click</span>
+                <span className="sm:hidden">
+                  {signingInJudge || isSigningInAsJudge ? 'Signing in...' : 'Judge Demo'}
+                </span>
+                <span className="hidden sm:inline">
+                  {signingInJudge || isSigningInAsJudge
+                    ? 'Signing in as Judge...'
+                    : 'Continue as Judge — One Click'}
+                </span>
               </button>
             ) : null}
             <button

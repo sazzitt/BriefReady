@@ -9,7 +9,15 @@ interface AuthModalProps {
 }
 
 export function AuthModal({ isOpen, onClose }: AuthModalProps) {
-  const { isConfigured, signIn, signUp, signInAsJudge, error, clearError } = useAuth()
+  const {
+    isConfigured,
+    signIn,
+    signUp,
+    signInAsJudge,
+    isSigningInAsJudge,
+    error,
+    clearError,
+  } = useAuth()
   const [mode, setMode] = useState<'signin' | 'signup'>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -117,19 +125,19 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 </div>
                 <button
                   type="button"
-                  disabled={submittingJudge || submitting}
+                  disabled={submittingJudge || isSigningInAsJudge || submitting}
                   onClick={() => {
                     void handleJudgeSignIn()
                   }}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-[8px] bg-primary px-4 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface disabled:opacity-60"
                 >
-                  {submittingJudge ? (
+                  {submittingJudge || isSigningInAsJudge ? (
                     <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />
                   ) : (
                     <Sparkles className="size-4 text-champagne" aria-hidden="true" />
                   )}
                   <span>
-                    {submittingJudge
+                    {submittingJudge || isSigningInAsJudge
                       ? 'Signing in as Judge...'
                       : 'Continue as Judge — One Click'}
                   </span>

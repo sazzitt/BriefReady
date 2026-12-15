@@ -52,6 +52,27 @@ function formatErrorMessage(err: unknown, fallback: string): string {
   return fallback
 }
 
+function isTransientNoticeError(err: unknown): boolean {
+  if (!(err instanceof BriefReadyApiError)) {
+    return false
+  }
+  return (
+    err.status === 0 ||
+    err.status === 408 ||
+    err.status === 502 ||
+    err.status === 503 ||
+    err.status === 504 ||
+    err.code === 'NETWORK_ERROR' ||
+    err.code === 'REQUEST_TIMEOUT' ||
+    err.code === 'SERVICE_UNAVAILABLE'
+  )
+}
+
+export interface RecoverableRetryAction {
+  label: string
+  onRetry: () => void
+}
+
 export function useProjectWorkspace() {
   const api = useBriefReadyApi()
   const { status: authStatus } = useAuth()
@@ -72,12 +93,16 @@ export function useProjectWorkspace() {
   const [isClaiming, setIsClaiming] = useState(false)
   const [mutatingIds, setMutatingIds] = useState<Set<string>>(() => new Set())
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [retryAction, setRetryAction] = useState<RecoverableRetryAction | null>(null)
   const [infoMessage, setInfoMessage] = useState<string | null>(null)
   const [hasStoredAnonToken, setHasStoredAnonToken] = useState<boolean>(() =>
     Boolean(getStoredClaimToken()),
   )
 
   const isGeneratingRef = useRef(false)
+  const isLoadingSampleRef = useRef(false)
+  const retrySampleRef = useRef<(() => Promise<void>) | null>(null)
+  const didWarmBackendRef = useRef(false)
   const generationAttemptRef = useRef(0)
   const generationAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
@@ -248,6 +273,54 @@ export function useProjectWorkspace() {
     [api, cancelActiveGeneration, resetAnalysisProgress],
   )
 
+  // Silently wake sleeping backend instances once on mount while user reads the landing screen.
+  useEffect(() => {
+    if (didWarmBackendRef.current) {
+      return
+    }
+    didWarmBackendRef.current = true
+    const controller = new AbortController()
+    void api.getHealth(controller.signal).catch(() => {
+      // Best-effort non-blocking backend warm-up ping.
+    })
+    return () => controller.abort()
+  }, [api])
+
+  const loadProjectsList = useCallback(
+    async (isCancelled?: () => boolean) => {
+      try {
+        const response = await api.listProjects()
+        if (isCancelled?.()) {
+          return
+        }
+        setProjects((prev) => {
+          let merged = response.projects
+          for (const item of prev) {
+            merged = upsertProjectSummary(merged, item)
+          }
+          return merged
+        })
+        setRetryAction(null)
+      } catch (err) {
+        if (isCancelled?.() || (err instanceof BriefReadyApiError && err.isUnauthorized)) {
+          return
+        }
+        setErrorMessage(formatErrorMessage(err, 'Unable to load saved projects.'))
+        if (isTransientNoticeError(err)) {
+          setRetryAction({
+            label: 'Retry Loading Projects',
+            onRetry: () => {
+              setErrorMessage(null)
+              setRetryAction(null)
+              void loadProjectsList()
+            },
+          })
+        }
+      }
+    },
+    [api],
+  )
+
   useEffect(() => {
     if (authStatus === 'loading') {
       return
@@ -257,28 +330,11 @@ export function useProjectWorkspace() {
       return
     }
     let cancelled = false
-    api
-      .listProjects()
-      .then((response) => {
-        if (!cancelled) {
-          setProjects((prev) => {
-            let merged = response.projects
-            for (const item of prev) {
-              merged = upsertProjectSummary(merged, item)
-            }
-            return merged
-          })
-        }
-      })
-      .catch((err) => {
-        if (!cancelled && !(err instanceof BriefReadyApiError && err.isUnauthorized)) {
-          setErrorMessage(formatErrorMessage(err, 'Unable to load saved projects.'))
-        }
-      })
+    void loadProjectsList(() => cancelled)
     return () => {
       cancelled = true
     }
-  }, [api, authStatus])
+  }, [authStatus, loadProjectsList])
 
   const startNewProject = useCallback(() => {
     cancelActiveGeneration()
@@ -551,13 +607,15 @@ export function useProjectWorkspace() {
   }, [api, activeWorkspace])
 
   const loadJudgeSampleProject = useCallback(async () => {
-    if (isLoadingSample || isGeneratingRef.current) {
+    if (isLoadingSampleRef.current || isLoadingSample || isGeneratingRef.current) {
       return
     }
+    isLoadingSampleRef.current = true
     cancelActiveGeneration()
     resetAnalysisProgress()
     setIsLoadingSample(true)
     setErrorMessage(null)
+    setRetryAction(null)
     setInfoMessage(null)
     try {
       const res = await api.loadJudgeSampleProject()
@@ -572,13 +630,29 @@ export function useProjectWorkspace() {
       )
     } catch (err) {
       setErrorMessage(formatErrorMessage(err, 'Failed to load ShopEase sample project.'))
+      if (isTransientNoticeError(err)) {
+        setRetryAction({
+          label: 'Retry Sample Load',
+          onRetry: () => {
+            void retrySampleRef.current?.()
+          },
+        })
+      }
     } finally {
-      setIsLoadingSample(false)
+      isLoadingSampleRef.current = false
+      if (mountedRef.current) {
+        setIsLoadingSample(false)
+      }
     }
   }, [api, cancelActiveGeneration, isLoadingSample, resetAnalysisProgress])
 
+  useEffect(() => {
+    retrySampleRef.current = loadJudgeSampleProject
+  }, [loadJudgeSampleProject])
+
   const dismissMessages = useCallback(() => {
     setErrorMessage(null)
+    setRetryAction(null)
     setInfoMessage(null)
   }, [])
 
@@ -598,6 +672,7 @@ export function useProjectWorkspace() {
     isClaiming,
     mutatingIds,
     errorMessage,
+    retryAction,
     infoMessage,
     setActiveSection,
     startNewProject,

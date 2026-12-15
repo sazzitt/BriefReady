@@ -337,6 +337,56 @@ class TestGeminiAIAnalyzer:
             await analyzer.analyze_request(ClientRequest(original_text=submitted))
         assert client.post.await_count == 2
 
+    @pytest.mark.anyio
+    async def test_gemini_retries_timeout_within_max_attempts_before_raising(self) -> None:
+        submitted = "Users can view project analytics."
+        ok_payload = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Project Analytics",
+                    "description": "Users view analytics.",
+                    "status": "CONFIRMED",
+                    "source_text": "Users can view project analytics.",
+                    "clarification_needed": False,
+                    "category": "Core Workflows",
+                    "priority": "HIGH",
+                    "source_type": "USER_INPUT",
+                }
+            ],
+            "total_requirements": 1,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 0,
+        }
+        client = AsyncMock(spec=httpx.AsyncClient)
+        client.post.side_effect = [
+            httpx.ReadTimeout("timed out"),
+            _gemini_ok_response(ok_payload),
+        ]
+        analyzer = GeminiAIAnalyzer(
+            api_key="gm_key",
+            client=client,
+            max_attempts=2,
+            retry_backoff_seconds=0.0,
+        )
+        res = await analyzer.analyze_request(ClientRequest(original_text=submitted))
+        assert res.total_requirements == 1
+        assert client.post.await_count == 2
+
+        client_exhaust = AsyncMock(spec=httpx.AsyncClient)
+        client_exhaust.post.side_effect = httpx.ReadTimeout("still timed out")
+        analyzer_exhaust = GeminiAIAnalyzer(
+            api_key="gm_key",
+            client=client_exhaust,
+            max_attempts=2,
+            retry_backoff_seconds=0.0,
+        )
+        with pytest.raises(AIProviderTimeoutError):
+            await analyzer_exhaust.analyze_request(ClientRequest(original_text=submitted))
+        assert client_exhaust.post.await_count == 2
+
 
 class TestFailoverAndUnifiedFactory:
     @pytest.mark.anyio

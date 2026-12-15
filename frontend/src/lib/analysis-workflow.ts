@@ -108,9 +108,9 @@ function makeUploadDetail(
   }
 }
 
-const DEFAULT_POLL_INTERVAL_MS = 1500
+const DEFAULT_POLL_INTERVAL_MS = 2000
 const MAX_POLL_DURATION_MS = 240_000
-const MAX_CONSECUTIVE_POLL_ERRORS = 3
+const MAX_CONSECUTIVE_POLL_ERRORS = 5
 
 function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) {
@@ -208,7 +208,11 @@ async function runTrackedProjectGeneration(options: {
         message: 'The request timed out while waiting for BriefReady API. Please retry.',
       })
     }
-    await waitWithAbort(pollIntervalMs, signal)
+    const nextWaitMs =
+      consecutivePollErrors > 0
+        ? Math.min(4000, pollIntervalMs + consecutivePollErrors * 500)
+        : pollIntervalMs
+    await waitWithAbort(nextWaitMs, signal)
     if (!callbacks.isCurrentAttempt() || signal?.aborted) {
       throw new DOMException('Request aborted', 'AbortError')
     }

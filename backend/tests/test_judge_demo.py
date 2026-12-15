@@ -484,3 +484,157 @@ class TestJudgeDemoService:
         assert kwargs["prefetched_documents"] == [verified_doc]
         pipeline_service.run_pipeline.assert_not_called()
         concrete_project_service._persist_pipeline_snapshot.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_expired_cached_session_triggers_fresh_auth_without_reusing_stale_token(
+        self, monkeypatch
+    ) -> None:
+        clear_judge_demo_caches()
+        try:
+            demo_uid = uuid4()
+            user_record = _make_user(demo_uid, email="judge-expiry@briefready.test")
+            demo_settings = Settings(
+                _env_file=None,
+                supabase_url="https://example.supabase.co",
+                supabase_anon_key="anon-public-key",
+                judge_demo_email="judge-expiry@briefready.test",
+                judge_demo_password="very-secret-demo-password",
+            )
+            clock_val = 100.0
+            monkeypatch.setattr(judge_demo_module.time, "monotonic", lambda: clock_val)
+
+            tokens = iter(["first.jwt.token", "refreshed.jwt.token"])
+            mock_http = AsyncMock(spec=httpx.AsyncClient)
+            mock_http.post.side_effect = lambda *_args, **_kwargs: httpx.Response(
+                200,
+                json={
+                    "access_token": next(tokens),
+                    "refresh_token": "refresh-token",
+                    "token_type": "bearer",
+                    "expires_in": 300,
+                },
+            )
+            verifier = AsyncMock()
+            verifier.verify_token.return_value = VerifiedJWTClaims(
+                user_id=demo_uid,
+                email="judge-expiry@briefready.test",
+                full_name="Hackathon Judge",
+            )
+            users_repo = AsyncMock()
+            users_repo.sync_authenticated_user.return_value = user_record
+
+            limiter = JudgeDemoRateLimiter(
+                max_requests=5, window_seconds=60, use_shared_store=False
+            )
+            service = JudgeDemoService(
+                app_settings=demo_settings,
+                jwt_verifier=verifier,
+                users_repo=users_repo,
+                http_client=mock_http,
+                rate_limiter=limiter,
+                use_session_cache=True,
+            )
+
+            first = await service.authenticate_judge_demo(client_ip="198.51.100.12")
+            assert first.access_token == "first.jwt.token"
+            assert mock_http.post.await_count == 1
+
+            # Within TTL: reuses cached verified token
+            clock_val = 200.0
+            reused = await service.authenticate_judge_demo(client_ip="198.51.100.12")
+            assert reused.access_token == "first.jwt.token"
+            assert mock_http.post.await_count == 1
+
+            # Advance past cache expiry (300 - 120 = 180s -> expires at 280s)
+            clock_val = 290.0
+            refreshed = await service.authenticate_judge_demo(client_ip="198.51.100.12")
+            assert refreshed.access_token == "refreshed.jwt.token"
+            assert mock_http.post.await_count == 2
+        finally:
+            clear_judge_demo_caches()
+
+    @pytest.mark.anyio
+    async def test_concurrent_load_shopease_serializes_without_duplicates_and_handles_missing_pdf(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        clear_judge_demo_caches()
+        try:
+            @asynccontextmanager
+            async def _fake_tx(**_kwargs):
+                yield MagicMock()
+
+            monkeypatch.setattr(judge_demo_module, "tenant_transaction", _fake_tx)
+
+            pdf_bytes = DEFAULT_SHOPEASE_PDF_PATH.read_bytes()
+            expected_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+
+            demo_uid = uuid4()
+            caller = AuthenticatedCaller(
+                claims=VerifiedJWTClaims(user_id=demo_uid, email="judge@demo.test", full_name="Judge"),
+                user=_make_user(demo_uid, email="judge@demo.test"),
+            )
+            project = _make_project(demo_uid, status="DRAFT")
+            verified_doc = _make_doc(project.id, sha256=expected_sha256)
+
+            state = {"created": False, "uploaded": False}
+
+            async def _list_for_actor(_actor, **_kwargs):
+                await asyncio.sleep(0.01)
+                return [project] if state["created"] else []
+
+            async def _create_authenticated(**_kwargs):
+                state["created"] = True
+                return project
+
+            async def _list_docs(_actor, _pid, **_kwargs):
+                return [verified_doc] if state["uploaded"] else []
+
+            async def _upload_and_extract(*_args, **_kwargs):
+                state["uploaded"] = True
+                return DocumentSummaryResponse.from_record(verified_doc)
+
+            projects_repo = AsyncMock()
+            projects_repo.list_for_actor.side_effect = _list_for_actor
+            projects_repo.create_authenticated.side_effect = _create_authenticated
+
+            documents_repo = AsyncMock()
+            documents_repo.list_for_project.side_effect = _list_docs
+
+            document_service = AsyncMock()
+            document_service.upload_and_extract.side_effect = _upload_and_extract
+
+            project_service = AsyncMock()
+            project_service.get_workspace.return_value = ProjectWorkspaceResponse(
+                project=ProjectSummaryResponse.from_record(project),
+                documents=[DocumentSummaryResponse.from_record(verified_doc)],
+            )
+
+            service = JudgeDemoService(
+                projects_repo=projects_repo,
+                documents_repo=documents_repo,
+                document_service=document_service,
+                project_service=project_service,
+            )
+
+            res1, res2 = await asyncio.gather(
+                service.load_shopease_sample_project(caller),
+                service.load_shopease_sample_project(caller),
+            )
+            assert projects_repo.create_authenticated.await_count == 1
+            assert document_service.upload_and_extract.await_count == 1
+            assert res1.reused_project is False
+            assert res2.reused_project is True
+            assert res2.reused_document is True
+
+            # Missing sample PDF asset fails clearly without invoking DB creation
+            missing_pdf_service = JudgeDemoService(
+                projects_repo=AsyncMock(),
+                documents_repo=AsyncMock(),
+                document_service=AsyncMock(),
+                project_service=AsyncMock(),
+                sample_pdf_path=tmp_path / "missing_shopease.pdf",
+            )
+            with pytest.raises(ServiceUnavailableError, match="sample PDF asset is missing"):
+                await missing_pdf_service.load_shopease_sample_project(caller)
+        finally:
+            clear_judge_demo_caches()

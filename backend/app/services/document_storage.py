@@ -149,27 +149,69 @@ class SupabasePrivateStorageBackend:
         client = _get_shared_storage_http_client(self._timeout_seconds)
         return await client.request(method, url, headers=headers, content=content)
 
+    async def _request_with_retry(
+        self,
+        method: str,
+        storage_key: str,
+        *,
+        content: bytes | None = None,
+        extra_headers: dict[str, str] | None = None,
+        operation: str,
+    ) -> httpx.Response:
+        last_exc: httpx.HTTPError | None = None
+        response: httpx.Response | None = None
+        for attempt in range(1, 3):
+            try:
+                response = await self._request(
+                    method,
+                    storage_key,
+                    content=content,
+                    extra_headers=extra_headers,
+                )
+            except httpx.HTTPError as exc:
+                last_exc = exc
+                logger.warning(
+                    "Private Supabase Storage %s failed: bucket=%s error_type=%s attempt=%d/2",
+                    operation,
+                    self._bucket,
+                    type(exc).__name__,
+                    attempt,
+                )
+                if attempt == 1:
+                    await asyncio.sleep(0.4)
+                    continue
+                raise ServiceUnavailableError(
+                    message="Private document object storage is temporarily unavailable."
+                ) from exc
+
+            if response.status_code in {500, 502, 503, 504} and attempt == 1:
+                logger.warning(
+                    "Private Supabase Storage %s transient error: bucket=%s status=%d; retrying",
+                    operation,
+                    self._bucket,
+                    response.status_code,
+                )
+                await asyncio.sleep(0.4)
+                continue
+            return response
+
+        assert last_exc is not None
+        raise ServiceUnavailableError(
+            message="Private document object storage is temporarily unavailable."
+        ) from last_exc
+
     async def save_bytes(self, storage_key: str, content: bytes) -> None:
         """Upload raw document bytes privately with octet-stream isolation."""
-        try:
-            response = await self._request(
-                "POST",
-                storage_key,
-                content=content,
-                extra_headers={
-                    "Content-Type": "application/octet-stream",
-                    "x-upsert": "true",
-                },
-            )
-        except httpx.HTTPError as exc:
-            logger.warning(
-                "Private Supabase Storage upload failed: bucket=%s error_type=%s",
-                self._bucket,
-                type(exc).__name__,
-            )
-            raise ServiceUnavailableError(
-                message="Private document object storage is temporarily unavailable."
-            ) from exc
+        response = await self._request_with_retry(
+            "POST",
+            storage_key,
+            content=content,
+            extra_headers={
+                "Content-Type": "application/octet-stream",
+                "x-upsert": "true",
+            },
+            operation="upload",
+        )
 
         if response.status_code not in {200, 201}:
             logger.warning(
@@ -183,17 +225,11 @@ class SupabasePrivateStorageBackend:
 
     async def read_bytes(self, storage_key: str) -> bytes:
         """Fetch raw document bytes privately from Supabase Storage."""
-        try:
-            response = await self._request("GET", storage_key)
-        except httpx.HTTPError as exc:
-            logger.warning(
-                "Private Supabase Storage read failed: bucket=%s error_type=%s",
-                self._bucket,
-                type(exc).__name__,
-            )
-            raise ServiceUnavailableError(
-                message="Private document object storage is temporarily unavailable."
-            ) from exc
+        response = await self._request_with_retry(
+            "GET",
+            storage_key,
+            operation="read",
+        )
 
         if _is_supabase_not_found(response):
             raise FileNotFoundError("Stored document file could not be located.")
