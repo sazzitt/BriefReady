@@ -643,6 +643,25 @@ def _build_document_context_block(
     return "\n\n".join(blocks), doc_map
 
 
+def build_openai_json_response_format(
+    *,
+    schema_name: str,
+    json_schema: dict[str, Any],
+    use_strict_schema: bool = True,
+) -> dict[str, Any]:
+    """Build OpenAI-compatible structured json_schema or fallback json_object response_format."""
+    if use_strict_schema:
+        return {
+            "type": "json_schema",
+            "json_schema": {
+                "name": schema_name,
+                "strict": True,
+                "schema": json_schema,
+            },
+        }
+    return {"type": "json_object"}
+
+
 def _compute_backoff_delay(
     attempt: int,
     base_seconds: float,
@@ -1974,16 +1993,14 @@ class GroqAIAnalyzer(StructuredJsonAIAnalyzer):
         force_json_object: bool = False,
     ) -> dict[str, Any]:
         """Select strict json_schema when supported, otherwise json_object mode."""
-        if not force_json_object and self._model.startswith(_STRICT_JSON_SCHEMA_MODEL_PREFIXES):
-            return {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": schema_name,
-                    "strict": True,
-                    "schema": json_schema,
-                },
-            }
-        return {"type": "json_object"}
+        use_strict = not force_json_object and self._model.startswith(
+            _STRICT_JSON_SCHEMA_MODEL_PREFIXES
+        )
+        return build_openai_json_response_format(
+            schema_name=schema_name,
+            json_schema=json_schema,
+            use_strict_schema=use_strict,
+        )
 
     @staticmethod
     def _extract_groq_error_flags(exc: groq.GroqError) -> tuple[str | None, bool, bool, bool]:

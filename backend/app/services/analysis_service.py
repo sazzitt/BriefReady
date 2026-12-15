@@ -13,6 +13,7 @@ from app.services.ai_analyzer import BaseAIAnalyzer
 from app.services.ai_provider import FailoverAIAnalyzer
 from app.services.gemini_analyzer import GeminiAIAnalyzer
 from app.services.groq_analyzer import GroqAIAnalyzer
+from app.services.nvidia_analyzer import NvidiaNimAIAnalyzer
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,40 @@ def _get_cached_gemini_analyzer(
     return analyzer
 
 
+def _get_cached_nvidia_analyzer(
+    api_key: str,
+    model_id: str,
+    base_url: str,
+    timeout_seconds: float,
+    max_tokens: int = 8192,
+    max_attempts: int = 3,
+) -> NvidiaNimAIAnalyzer:
+    """Create and reuse an open NvidiaNimAIAnalyzer client for the active configuration."""
+    cache_key = (
+        "nvidia",
+        api_key,
+        model_id,
+        base_url,
+        timeout_seconds,
+        max_tokens,
+        max_attempts,
+    )
+    cached = _analyzer_registry.get(cache_key)
+    if cached is not None and not cached.is_closed:
+        return cached
+
+    analyzer = NvidiaNimAIAnalyzer(
+        api_key=api_key,
+        model_id=model_id,
+        base_url=base_url,
+        timeout_seconds=timeout_seconds,
+        max_tokens=max_tokens,
+        max_attempts=max_attempts,
+    )
+    _analyzer_registry[cache_key] = analyzer
+    return analyzer
+
+
 def clear_cached_analyzers() -> None:
     """Clear the analyzer registry without awaiting close (for synchronous test resets)."""
     _analyzer_registry.clear()
@@ -166,26 +201,70 @@ def get_configured_gemini_analyzer() -> GeminiAIAnalyzer | None:
     )
 
 
+def get_configured_nvidia_analyzer() -> NvidiaNimAIAnalyzer | None:
+    """Return the shared cached NvidiaNimAIAnalyzer if NVIDIA_API_KEY + NVIDIA_MODEL_ID exist."""
+    if settings.nvidia_api_key is None:
+        return None
+
+    api_key_value = settings.nvidia_api_key.get_secret_value().strip()
+    if not api_key_value:
+        return None
+
+    model_id_value = (settings.nvidia_model_id or "").strip()
+    if not model_id_value:
+        if settings.ai_primary_provider == "nvidia":
+            raise ServiceUnavailableError(
+                message="NVIDIA NIM is selected as the AI provider, but NVIDIA_MODEL_ID is not configured.",
+            )
+        logger.warning("NVIDIA_API_KEY is configured without NVIDIA_MODEL_ID; skipping NVIDIA provider.")
+        return None
+
+    return _get_cached_nvidia_analyzer(
+        api_key=api_key_value,
+        model_id=model_id_value,
+        base_url=settings.nvidia_base_url,
+        timeout_seconds=settings.nvidia_timeout_seconds,
+        max_tokens=settings.nvidia_max_tokens,
+        max_attempts=settings.nvidia_retry_attempts,
+    )
+
+
 def get_configured_ai_analyzer() -> Any | None:
     """Unified provider factory returning primary + automatic fallback AI analyzer."""
-    gemini = get_configured_gemini_analyzer()
-    groq = get_configured_groq_analyzer()
+    engines_by_name: dict[str, Any | None] = {
+        "gemini": get_configured_gemini_analyzer(),
+        "groq": get_configured_groq_analyzer(),
+        "nvidia": get_configured_nvidia_analyzer(),
+    }
 
-    if gemini is None and groq is None:
-        return None
-    if gemini is None:
-        return groq
-    if groq is None:
-        return gemini
-    if not settings.ai_fallback_enabled:
-        return gemini if settings.ai_primary_provider == "gemini" else groq
-
-    if settings.ai_primary_provider == "groq":
-        primary, fallback, p_name, f_name = groq, gemini, "groq", "gemini"
+    primary_pref = settings.ai_primary_provider
+    if primary_pref == "groq":
+        priority_order = ["groq", "gemini", "nvidia"]
+    elif primary_pref == "nvidia":
+        priority_order = ["nvidia", "gemini", "groq"]
     else:
-        primary, fallback, p_name, f_name = gemini, groq, "gemini", "groq"
+        priority_order = ["gemini", "groq", "nvidia"]
 
-    composite_key = ("failover", p_name, f_name, id(primary), id(fallback))
+    if not settings.ai_fallback_enabled:
+        return engines_by_name.get(primary_pref)
+
+    configured: list[tuple[str, Any]] = [
+        (name, engines_by_name[name])
+        for name in priority_order
+        if engines_by_name.get(name) is not None
+    ]
+    if not configured:
+        return None
+    if len(configured) == 1:
+        return configured[0][1]
+
+    p_name, primary = configured[0]
+    f_name, fallback = configured[1]
+    extra = configured[2:]
+    composite_key = (
+        "failover",
+        tuple((name, id(eng)) for name, eng in configured),
+    )
     cached = _analyzer_registry.get(composite_key)
     if cached is not None and not cached.is_closed:
         return cached
@@ -195,6 +274,7 @@ def get_configured_ai_analyzer() -> Any | None:
         fallback=fallback,
         primary_name=p_name,
         fallback_name=f_name,
+        extra_fallbacks=extra,
     )
     _analyzer_registry[composite_key] = wrapper
     return wrapper

@@ -60,10 +60,10 @@ class Settings(BaseSettings):
         description="Whether cookies/authorization credentials are allowed in CORS requests.",
     )
 
-    # AI provider orchestration (Gemini primary + automatic Groq fallback)
-    ai_primary_provider: Literal["gemini", "groq"] = Field(
+    # AI provider orchestration (Gemini / NVIDIA NIM / Groq with automatic fallback)
+    ai_primary_provider: Literal["gemini", "groq", "nvidia"] = Field(
         default="gemini",
-        description="Primary AI provider when configured ('gemini' preferred, 'groq' fallback).",
+        description="Primary AI provider when configured ('gemini', 'nvidia', or 'groq').",
     )
     ai_fallback_enabled: bool = Field(
         default=True,
@@ -130,6 +130,39 @@ class Settings(BaseSettings):
         ge=1,
         le=4,
         description="Total completion attempts for transient Groq connection/429/5xx/JSON truncation errors.",
+    )
+
+    # NVIDIA NIM AI provider configuration (OpenAI-compatible /chat/completions)
+    nvidia_api_key: SecretStr | None = Field(
+        default=None,
+        description="NVIDIA NIM API bearer key secret (keep in backend/.env or server env only).",
+    )
+    nvidia_model_id: str | None = Field(
+        default=None,
+        description="Exact NVIDIA NIM model identifier read from NVIDIA_MODEL_ID (never hardcoded).",
+    )
+    nvidia_base_url: str = Field(
+        default="https://integrate.api.nvidia.com/v1",
+        min_length=1,
+        description="NVIDIA NIM OpenAI-compatible API base URL.",
+    )
+    nvidia_timeout_seconds: float = Field(
+        default=45.0,
+        gt=0.0,
+        le=300.0,
+        description="Timeout in seconds for NVIDIA NIM chat completion requests.",
+    )
+    nvidia_max_tokens: int = Field(
+        default=8192,
+        ge=1024,
+        le=32768,
+        description="Maximum output tokens requested per NVIDIA NIM completion.",
+    )
+    nvidia_retry_attempts: int = Field(
+        default=3,
+        ge=1,
+        le=5,
+        description="Total completion attempts for transient NVIDIA NIM 429/timeout/5xx/format errors.",
     )
 
     # Client document upload, extraction, and private storage limits
@@ -327,6 +360,8 @@ class Settings(BaseSettings):
     @field_validator(
         "gemini_api_key",
         "groq_api_key",
+        "nvidia_api_key",
+        "nvidia_model_id",
         "supabase_jwt_secret",
         "supabase_service_role_key",
         "supabase_anon_key",
@@ -398,6 +433,20 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return value.strip()
         return value
+
+    @field_validator("nvidia_base_url", mode="before")
+    @classmethod
+    def validate_nvidia_base_url(cls, value: object) -> str:
+        """Validate NVIDIA NIM OpenAI-compatible base URL."""
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "https://integrate.api.nvidia.com/v1"
+        if not isinstance(value, str):
+            raise ValueError("NVIDIA_BASE_URL must be a URL string.")
+        stripped = value.strip().rstrip("/")
+        parsed = urlsplit(stripped)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("NVIDIA_BASE_URL must be an http:// or https:// URL with a host.")
+        return stripped
 
     @field_validator("cors_allowed_origins", mode="before")
     @classmethod

@@ -34,11 +34,16 @@ class FailoverAIAnalyzer:
         fallback: StructuredJsonAIAnalyzer | None = None,
         primary_name: str = "gemini",
         fallback_name: str = "groq",
+        extra_fallbacks: Sequence[tuple[str, StructuredJsonAIAnalyzer]] = (),
     ) -> None:
         self._primary = primary
         self._fallback = fallback
         self._primary_name = primary_name
         self._fallback_name = fallback_name
+        self._extra_fallbacks: list[tuple[str, StructuredJsonAIAnalyzer]] = [
+            *(([(fallback_name, fallback)] if fallback is not None else [])),
+            *list(extra_fallbacks),
+        ]
         self._last_used_model: str = getattr(primary, "model_name", primary_name)
         self._closed = False
 
@@ -53,11 +58,13 @@ class FailoverAIAnalyzer:
         return self._closed and self._primary.is_closed
 
     async def close(self) -> None:
-        """Close both primary and fallback provider HTTP clients safely and idempotently."""
+        """Close primary and all fallback provider HTTP clients safely and idempotently."""
         self._closed = True
-        for provider in (self._primary, self._fallback):
-            if provider is None:
+        seen: set[int] = set()
+        for provider in (self._primary, *(item[1] for item in self._extra_fallbacks)):
+            if provider is None or id(provider) in seen:
                 continue
+            seen.add(id(provider))
             try:
                 await provider.close()
             except Exception as exc:
@@ -77,19 +84,27 @@ class FailoverAIAnalyzer:
             self._last_used_model = getattr(self._primary, "model_name", self._primary_name)
             return result
         except (RateLimitExceededError, ServiceUnavailableError, AIProviderTimeoutError) as exc:
-            if self._fallback is None or self._fallback.is_closed:
-                raise
-            logger.warning(
-                "Primary AI provider unavailable (%s); failing over: primary=%s fallback=%s op=%s",
-                type(exc).__name__,
-                self._primary_name,
-                self._fallback_name,
-                operation,
-            )
-            fallback_method = getattr(self._fallback, fn_name)
-            result = await fallback_method(*args, **kwargs)
-            self._last_used_model = getattr(self._fallback, "model_name", self._fallback_name)
-            return result
+            last_exc: Exception = exc
+            prev_name = self._primary_name
+            for fb_name, fb_engine in self._extra_fallbacks:
+                if fb_engine.is_closed:
+                    continue
+                logger.warning(
+                    "AI provider unavailable (%s); failing over: primary=%s fallback=%s op=%s",
+                    type(last_exc).__name__,
+                    prev_name,
+                    fb_name,
+                    operation,
+                )
+                try:
+                    fallback_method = getattr(fb_engine, fn_name)
+                    result = await fallback_method(*args, **kwargs)
+                    self._last_used_model = getattr(fb_engine, "model_name", fb_name)
+                    return result
+                except (RateLimitExceededError, ServiceUnavailableError, AIProviderTimeoutError) as next_exc:
+                    last_exc = next_exc
+                    prev_name = fb_name
+            raise last_exc
 
     async def analyze_request(
         self,
