@@ -1,5 +1,6 @@
 """FastAPI application entry point for BriefReady."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -9,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.health import router as health_router
 from app.api.v1.router import api_v1_router
+from app.core.auth import get_jwt_verifier
 from app.core.config import Settings, settings
 from app.core.exceptions import UnhandledExceptionJSONMiddleware, register_exception_handlers
 from app.db.pool import close_db_pool, init_db_pool
@@ -35,16 +37,31 @@ async def _shutdown_shared_resources() -> None:
         )
 
 
+async def _prewarm_auth_jwks(resolved_settings: Settings) -> None:
+    """Best-effort non-blocking JWKS pre-warm so first authenticated login skips cold key fetch."""
+    if not resolved_settings.supabase_url:
+        return
+    try:
+        verifier = get_jwt_verifier()
+        await verifier._get_jwks_keys()
+    except Exception:
+        logger.debug("Non-blocking JWKS startup pre-warm skipped cleanly.")
+
+
 def _build_lifespan(
     resolved_settings: Settings,
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         """Manage application startup and graceful shutdown of shared resources."""
+        warmup_task: asyncio.Task[None] | None = None
         try:
             await init_db_pool(resolved_settings)
+            warmup_task = asyncio.create_task(_prewarm_auth_jwks(resolved_settings))
             yield
         finally:
+            if warmup_task is not None and not warmup_task.done():
+                warmup_task.cancel()
             await _shutdown_shared_resources()
 
     return lifespan

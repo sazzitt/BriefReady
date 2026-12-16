@@ -14,7 +14,7 @@ from app.db.pool import get_pool_epoch
 from app.repositories._base import DbActor, scoped_connection
 from app.repositories.models import UserRecord
 
-_USER_SYNC_CACHE_TTL_SECONDS = 300.0
+_USER_SYNC_CACHE_TTL_SECONDS = 1800.0
 _SYNCED_USERS_CACHE: dict[tuple[object, UUID, str, str | None], tuple[float, UserRecord]] = {}
 
 

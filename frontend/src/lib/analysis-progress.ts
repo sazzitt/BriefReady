@@ -221,7 +221,7 @@ export function advancePipelineStageByElapsed(
   }
   const safeElapsed = Math.max(0, Math.floor(elapsedSeconds))
   if (state.backendSynced) {
-    return { ...state, elapsedSeconds: safeElapsed }
+    return state.elapsedSeconds === safeElapsed ? state : { ...state, elapsedSeconds: safeElapsed }
   }
   if (
     state.activeStageId === 'uploading_documents' ||

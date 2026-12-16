@@ -57,8 +57,8 @@ DEFAULT_SHOPEASE_PDF_PATH = (
     Path(__file__).resolve().parent.parent / "assets" / SHOPEASE_SAMPLE_PDF_FILENAME
 )
 
-_MAX_DEMO_SESSION_CACHE_TTL_SECONDS = 900.0
-_MIN_REMAINING_TOKEN_SECONDS = 120.0
+_MAX_DEMO_SESSION_CACHE_TTL_SECONDS = 2700.0
+_MIN_REMAINING_TOKEN_SECONDS = 300.0
 _SAMPLE_PDF_CACHE: dict[Path, tuple[bytes, str]] = {}
 _JUDGE_SESSION_CACHE: dict[tuple[str, str, int], tuple[JudgeDemoLoginResponse, float]] = {}
 _JUDGE_REFRESH_LOCKS: dict[tuple[int, str, str, int], asyncio.Lock] = {}
@@ -95,7 +95,10 @@ def _get_judge_http_client(timeout_seconds: float = 15.0) -> httpx.AsyncClient:
         for existing_key, existing_client in list(_JUDGE_HTTP_CLIENTS.items()):
             if existing_client.is_closed:
                 _JUDGE_HTTP_CLIENTS.pop(existing_key, None)
-        client = httpx.AsyncClient(timeout=timeout_seconds)
+        client = httpx.AsyncClient(
+            timeout=timeout_seconds,
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+        )
         _JUDGE_HTTP_CLIENTS[key] = client
     return client
 

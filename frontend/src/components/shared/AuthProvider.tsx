@@ -58,6 +58,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const judgeSignInInFlightRef = useRef<Promise<AuthActionResult> | null>(null)
+  const pendingAccessTokenRef = useRef<{ token: string; expiresAt: number } | null>(null)
+  const authGenerationRef = useRef(0)
 
   useEffect(() => {
     mountedRef.current = true
@@ -68,11 +70,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
 
     let cancelled = false
+    const initGeneration = authGenerationRef.current
 
     supabase.auth
       .getSession()
       .then(({ data, error: sessionError }) => {
-        if (cancelled) {
+        if (cancelled || authGenerationRef.current !== initGeneration) {
           return
         }
         if (sessionError) {
@@ -85,7 +88,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         setStatus(data.session ? 'authenticated' : 'unauthenticated')
       })
       .catch(() => {
-        if (cancelled) {
+        if (cancelled || authGenerationRef.current !== initGeneration) {
           return
         }
         setError('Unable to restore your authentication session.')
@@ -95,15 +98,20 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mountedRef.current) {
         return
       }
-      setSession(nextSession)
-      setStatus(nextSession ? 'authenticated' : 'unauthenticated')
-      if (nextSession) {
+      if (event === 'SIGNED_OUT') {
+        pendingAccessTokenRef.current = null
+        writeStoredDemoUserId(null)
+        setDemoUserId(null)
+      } else if (nextSession) {
+        pendingAccessTokenRef.current = null
         setError(null)
       }
+      setSession(nextSession)
+      setStatus(nextSession ? 'authenticated' : 'unauthenticated')
     })
 
     return () => {
@@ -114,6 +122,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [supabase])
 
   const handleSessionExpired = useCallback(async () => {
+    authGenerationRef.current += 1
+    pendingAccessTokenRef.current = null
     setError('Your session expired. Please sign in again.')
     setSession(null)
     if (supabase) {
@@ -127,6 +137,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [supabase])
 
   const getAccessToken = useCallback(async (): Promise<string | null> => {
+    const pending = pendingAccessTokenRef.current
+    if (pending && pending.expiresAt > Math.floor(Date.now() / 1000) + 30) {
+      return pending.token
+    }
     if (!supabase) {
       return null
     }
@@ -138,6 +152,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [supabase, handleSessionExpired])
 
   const refreshAccessToken = useCallback(async (): Promise<string | null> => {
+    pendingAccessTokenRef.current = null
     if (!supabase) {
       return null
     }
@@ -161,6 +176,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
         setError(message)
         return { ok: false, error: message }
       }
+      authGenerationRef.current += 1
+      pendingAccessTokenRef.current = null
       setError(null)
       const { data, error: signInError } = await supabase.auth.signInWithPassword({
         email: email.trim(),
@@ -184,6 +201,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
         setError(message)
         return { ok: false, error: message }
       }
+      authGenerationRef.current += 1
+      pendingAccessTokenRef.current = null
       setError(null)
       const trimmedName = fullName?.trim()
       const { data, error: signUpError } = await supabase.auth.signUp({
@@ -243,23 +262,75 @@ export function AuthProvider({ children }: AuthProviderProps) {
         )
         const demoSession = await demoApi.loginAsJudgeDemo()
 
-        // Mark demo identity before setSession so auth state listeners know it is a judge session.
-        writeStoredDemoUserId(demoSession.user_id)
-        setDemoUserId(demoSession.user_id)
-
-        const { data, error: setSessionError } = await supabase.auth.setSession({
+        const nowSeconds = Math.floor(Date.now() / 1000)
+        const expiresIn = typeof demoSession.expires_in === 'number' && demoSession.expires_in > 0
+          ? demoSession.expires_in
+          : 3600
+        const expiresAt = nowSeconds + expiresIn
+        const optimisticSession: Session = {
           access_token: demoSession.access_token,
           refresh_token: demoSession.refresh_token,
-        })
-        if (setSessionError || !data.session) {
-          writeStoredDemoUserId(null)
-          setDemoUserId(null)
-          const message = setSessionError?.message ?? 'Unable to establish judge demo session.'
-          setError(message)
-          return { ok: false, error: message }
+          expires_in: expiresIn,
+          expires_at: expiresAt,
+          token_type: 'bearer',
+          user: {
+            id: demoSession.user_id,
+            email: demoSession.email,
+            app_metadata: { provider: 'email' },
+            user_metadata: {
+              full_name: demoSession.full_name ?? 'BriefReady Judge',
+              is_demo: true,
+            },
+            aud: 'authenticated',
+            created_at: new Date().toISOString(),
+          },
         }
-        setSession(data.session)
+
+        // Hydrate verified session immediately so dashboard renders without waiting on Supabase /user round-trip.
+        const signInGeneration = ++authGenerationRef.current
+        pendingAccessTokenRef.current = {
+          token: demoSession.access_token,
+          expiresAt,
+        }
+        writeStoredDemoUserId(demoSession.user_id)
+        setDemoUserId(demoSession.user_id)
+        setSession(optimisticSession)
         setStatus('authenticated')
+
+        void supabase.auth
+          .setSession({
+            access_token: demoSession.access_token,
+            refresh_token: demoSession.refresh_token,
+          })
+          .then(({ data, error: setSessionError }) => {
+            if (!mountedRef.current || authGenerationRef.current !== signInGeneration) {
+              return
+            }
+            if (setSessionError || !data.session) {
+              pendingAccessTokenRef.current = null
+              writeStoredDemoUserId(null)
+              setDemoUserId(null)
+              setSession(null)
+              setStatus('unauthenticated')
+              setError(setSessionError?.message ?? 'Unable to establish judge demo session.')
+              return
+            }
+            pendingAccessTokenRef.current = null
+            setSession(data.session)
+            setStatus('authenticated')
+          })
+          .catch(() => {
+            if (!mountedRef.current || authGenerationRef.current !== signInGeneration) {
+              return
+            }
+            pendingAccessTokenRef.current = null
+            writeStoredDemoUserId(null)
+            setDemoUserId(null)
+            setSession(null)
+            setStatus('unauthenticated')
+            setError('Unable to establish judge demo session.')
+          })
+
         return { ok: true, error: null }
       } catch (err) {
         writeStoredDemoUserId(null)
@@ -285,6 +356,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [supabase, session, demoUserId])
 
   const signOut = useCallback(async () => {
+    authGenerationRef.current += 1
+    pendingAccessTokenRef.current = null
     setError(null)
     writeStoredDemoUserId(null)
     setDemoUserId(null)

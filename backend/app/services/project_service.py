@@ -499,18 +499,36 @@ class ProjectPersistenceService:
         stage_callback: Callable[[str], Awaitable[None] | None] | None = None,
     ) -> ProjectWorkspaceResponse:
         """Re-run AI pipeline on an owned project and save a new versioned snapshot."""
-        existing = await self._projects_repo.get_by_id(actor, project_id)
-        if existing is None:
-            raise NotFoundError(message="Project not found.")
+        async with tenant_transaction(
+            actor_user_id=actor.user_id,
+            claim_token_hash=actor.claim_token_hash,
+        ) as conn:
+            existing = await self._projects_repo.get_by_id(actor, project_id, connection=conn)
+            if existing is None:
+                raise NotFoundError(message="Project not found.")
+
+            if self._documents_repo is not None:
+                if hasattr(self._documents_repo, "list_for_project"):
+                    all_docs = list(
+                        await self._documents_repo.list_for_project(
+                            actor, project_id, connection=conn
+                        )
+                    )
+                    completed_docs = [
+                        doc for doc in all_docs if doc.extraction_status == "COMPLETED"
+                    ]
+                else:
+                    completed_docs = list(
+                        await self._documents_repo.list_completed_for_project(
+                            actor, project_id, connection=conn
+                        )
+                    )
+            else:
+                completed_docs = []
 
         effective_request = payload or ClientRequest(
             original_text=existing.original_text,
             project_context=existing.project_context,
-        )
-        completed_docs = (
-            await self._documents_repo.list_completed_for_project(actor, project_id)
-            if self._documents_repo is not None
-            else []
         )
         doc_contexts = self._to_document_analysis_contexts(completed_docs)
         sig = inspect.signature(self._pipeline_service.run_pipeline)
@@ -534,12 +552,10 @@ class ProjectPersistenceService:
                     project_context=payload.project_context,
                     connection=conn,
                 )
+                if refreshed_project is None:
+                    raise NotFoundError(message="Project not found.")
             else:
-                refreshed_project = await self._projects_repo.get_by_id(
-                    actor, project_id, connection=conn
-                )
-            if refreshed_project is None:
-                raise NotFoundError(message="Project not found.")
+                refreshed_project = existing
 
             workspace = await self._persist_pipeline_snapshot(
                 actor=actor,

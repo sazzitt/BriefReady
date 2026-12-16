@@ -147,7 +147,7 @@ class Settings(BaseSettings):
         description="NVIDIA NIM OpenAI-compatible API base URL.",
     )
     nvidia_timeout_seconds: float = Field(
-        default=45.0,
+        default=55.0,
         gt=0.0,
         le=300.0,
         description="Timeout in seconds for NVIDIA NIM chat completion requests.",

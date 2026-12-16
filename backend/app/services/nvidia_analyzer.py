@@ -62,9 +62,24 @@ class NvidiaNimAIAnalyzer(StructuredJsonAIAnalyzer):
         self._timeout_seconds = max(1.0, timeout_seconds)
         self._max_tokens = max(1024, min(32768, max_tokens))
         self._base_url = base_url.strip().rstrip("/") or DEFAULT_NVIDIA_BASE_URL
-        self._client = client or httpx.AsyncClient(timeout=self._timeout_seconds)
+        self._client = client or httpx.AsyncClient(
+            timeout=self._timeout_seconds,
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+        )
         self.last_response_format_mode: str = "json_schema"
         self.unsupported_parameters: set[str] = set()
+
+    def _resolve_stage_max_tokens(self, schema_name: str) -> int:
+        """Select stage-appropriate token ceiling to avoid reasoning truncation retries."""
+        if self._max_tokens < 8192:
+            return self._max_tokens
+        if schema_name == "briefready_analysis_response":
+            return min(32768, max(self._max_tokens, 12288))
+        if schema_name == "briefready_project_brief":
+            return min(32768, max(self._max_tokens, 10240))
+        if schema_name in {"briefready_clarifications_response", "briefready_deliverables_response"}:
+            return min(self._max_tokens, 6144)
+        return self._max_tokens
 
     def __repr__(self) -> str:
         return (
@@ -150,7 +165,7 @@ class NvidiaNimAIAnalyzer(StructuredJsonAIAnalyzer):
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
-        attempt_max_tokens = self._max_tokens
+        attempt_max_tokens = self._resolve_stage_max_tokens(schema_name)
         format_mode = "json_schema"  # "json_schema" -> "json_object" -> "none"
 
         for attempt in range(1, self._max_attempts + 1):
