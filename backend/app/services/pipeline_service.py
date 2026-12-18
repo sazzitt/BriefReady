@@ -193,16 +193,6 @@ class PipelineService:
                 return model.strip()
         return None
 
-    def _should_parallelize_all_post_analysis(self) -> bool:
-        """Run clarifications, brief, and deliverables in parallel when NVIDIA NIM is primary."""
-        from app.services.ai_provider import FailoverAIAnalyzer
-        from app.services.nvidia_analyzer import NvidiaNimAIAnalyzer
-
-        engine = getattr(self._analysis_service, "_analyzer", None)
-        if isinstance(engine, FailoverAIAnalyzer):
-            engine = getattr(engine, "primary", None)
-        return isinstance(engine, NvidiaNimAIAnalyzer)
-
     def _get_groq_tpm_pacing_seconds(self) -> float:
         """Return inter-stage pacing delay when running standalone Groq (8k TPM free tier)."""
         from app.services.groq_analyzer import GroqAIAnalyzer
@@ -333,19 +323,6 @@ class PipelineService:
             deliverables_response = await _run_deliverables(brief)
             await asyncio.sleep(pacing_seconds)
             clarifications_response = await _run_clarifications()
-        elif self._should_parallelize_all_post_analysis():
-            clarifications_response, brief, deliverables_response = await asyncio.gather(
-                _run_clarifications(),
-                _run_brief(),
-                _run_deliverables(None),
-            )
-            if brief.scope_out and self._deliverables_conflict_with_scope_out(
-                deliverables_response.deliverables, brief.scope_out
-            ):
-                logger.info(
-                    "Regenerating deliverables with brief context after parallel scope_out overlap"
-                )
-                deliverables_response = await _run_deliverables(brief)
         else:
             async def _run_brief_then_deliverables():
                 brief_res = await _run_brief()
