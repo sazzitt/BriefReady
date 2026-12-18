@@ -136,6 +136,21 @@ class PipelineService:
                         message="Pipeline returned a deliverable backed by an unconfirmed requirement.",
                     )
 
+        if PipelineService._deliverables_conflict_with_scope_out(
+            deliverables, brief.scope_out
+        ):
+            raise AIProviderError(
+                message="Pipeline returned a deliverable matching excluded scope_out.",
+            )
+
+    @staticmethod
+    def _deliverables_conflict_with_scope_out(
+        deliverables: Sequence[DeliverableItem],
+        scope_out: Sequence[str],
+    ) -> bool:
+        """Return True if any deliverable title or description matches an excluded scope_out item."""
+        norm_scope_out = [_norm(s) for s in scope_out]
+        for deliverable in deliverables:
             del_title = _norm(deliverable.title)
             del_desc = _norm(deliverable.description)
             for excluded in norm_scope_out:
@@ -152,9 +167,8 @@ class PipelineService:
                     or excluded_pat.search(del_desc)
                     or (title_pat is not None and title_pat.search(excluded))
                 ):
-                    raise AIProviderError(
-                        message="Pipeline returned a deliverable matching excluded scope_out.",
-                    )
+                    return True
+        return False
 
     @staticmethod
     async def _emit_stage(
@@ -178,6 +192,16 @@ class PipelineService:
             if isinstance(model, str) and model.strip():
                 return model.strip()
         return None
+
+    def _should_parallelize_all_post_analysis(self) -> bool:
+        """Run clarifications, brief, and deliverables in parallel when NVIDIA NIM is primary."""
+        from app.services.ai_provider import FailoverAIAnalyzer
+        from app.services.nvidia_analyzer import NvidiaNimAIAnalyzer
+
+        engine = getattr(self._analysis_service, "_analyzer", None)
+        if isinstance(engine, FailoverAIAnalyzer):
+            engine = getattr(engine, "primary", None)
+        return isinstance(engine, NvidiaNimAIAnalyzer)
 
     def _get_groq_tpm_pacing_seconds(self) -> float:
         """Return inter-stage pacing delay when running standalone Groq (8k TPM free tier)."""
@@ -280,7 +304,7 @@ class PipelineService:
             )
             return brief_res
 
-        async def _run_deliverables(brief_res: ProjectBrief):
+        async def _run_deliverables(brief_res: ProjectBrief | None):
             await self._emit_stage(stage_callback, "generating_brief")
             t_del = time.perf_counter()
             logger.info("Pipeline stage started: stage=deliverables")
@@ -309,6 +333,19 @@ class PipelineService:
             deliverables_response = await _run_deliverables(brief)
             await asyncio.sleep(pacing_seconds)
             clarifications_response = await _run_clarifications()
+        elif self._should_parallelize_all_post_analysis():
+            clarifications_response, brief, deliverables_response = await asyncio.gather(
+                _run_clarifications(),
+                _run_brief(),
+                _run_deliverables(None),
+            )
+            if brief.scope_out and self._deliverables_conflict_with_scope_out(
+                deliverables_response.deliverables, brief.scope_out
+            ):
+                logger.info(
+                    "Regenerating deliverables with brief context after parallel scope_out overlap"
+                )
+                deliverables_response = await _run_deliverables(brief)
         else:
             async def _run_brief_then_deliverables():
                 brief_res = await _run_brief()

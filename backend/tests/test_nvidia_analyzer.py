@@ -607,3 +607,127 @@ class TestNvidiaErrorsRetriesGroundingAndFailover:
         assert client_401.post.await_count == 1
         assert secret not in caught.value.message
         assert secret not in caplog.text
+
+    @pytest.mark.anyio
+    async def test_two_tier_parallel_pipeline_recovers_on_scope_out_conflict(
+        self,
+    ) -> None:
+        submitted = "Users should be able to search products by name."
+        analysis_payload = {
+            "original_request": submitted,
+            "requirements": [
+                {
+                    "id": "REQ-001",
+                    "title": "Product Search by Name",
+                    "description": "Users should be able to search products by name.",
+                    "status": "CONFIRMED",
+                    "source_text": "Users should be able to search products by name.",
+                    "clarification_needed": False,
+                    "category": "Core Workflows",
+                    "priority": "HIGH",
+                    "source_type": "USER_INPUT",
+                },
+                {
+                    "id": "REQ-002",
+                    "title": "Hosting Platform",
+                    "description": "Hosting target was not specified.",
+                    "status": "MISSING",
+                    "source_text": None,
+                    "clarification_needed": True,
+                    "category": "Testing & Deployment",
+                    "priority": "MEDIUM",
+                    "source_type": "AI_INFERRED",
+                },
+            ],
+            "total_requirements": 2,
+            "confirmed_count": 1,
+            "unclear_count": 0,
+            "missing_count": 1,
+        }
+        clarifications_payload = {
+            "questions": [
+                {
+                    "id": "CLR-001",
+                    "question": "Which hosting provider should be used?",
+                    "priority": "MEDIUM",
+                    "reason": "Deployment setup depends on target host.",
+                    "related_requirement_ids": ["REQ-002"],
+                    "answered": False,
+                    "answer": None,
+                }
+            ],
+            "total_questions": 1,
+            "high_priority_count": 0,
+            "medium_priority_count": 1,
+            "low_priority_count": 0,
+        }
+        brief_payload = {
+            "title": "ShopEase Search Brief",
+            "summary": "Implement product search by name.",
+            "objectives": ["Enable fast product search by name"],
+            "scope_in": ["Product Search by Name"],
+            "scope_out": ["Native mobile app"],
+            "target_users": ["Shoppers"],
+            "constraints": [],
+            "assumptions": ["[AI-Recommended] Hosting target pending"],
+        }
+        conflicting_deliverables = {
+            "deliverables": [
+                {
+                    "id": "DEL-001",
+                    "title": "Native mobile app search view",
+                    "description": "Build search screen.",
+                    "category": "Frontend",
+                    "completed": False,
+                    "related_requirement_ids": ["REQ-001"],
+                }
+            ],
+            "total_deliverables": 1,
+        }
+        clean_deliverables = {
+            "deliverables": [
+                {
+                    "id": "DEL-001",
+                    "title": "Web Product Search Flow",
+                    "description": "Implement product search by name on web.",
+                    "category": "Frontend",
+                    "completed": False,
+                    "related_requirement_ids": ["REQ-001"],
+                }
+            ],
+            "total_deliverables": 1,
+        }
+
+        client = AsyncMock(spec=httpx.AsyncClient)
+        client.post.side_effect = [
+            _nim_ok_response(analysis_payload),
+            _nim_ok_response(clarifications_payload),
+            _nim_ok_response(brief_payload),
+            _nim_ok_response(conflicting_deliverables),
+            _nim_ok_response(clean_deliverables),
+        ]
+
+        analyzer = NvidiaNimAIAnalyzer(
+            api_key="nvapi_test_secret",
+            model_id=TEST_NVIDIA_MODEL_ID,
+            client=client,
+            max_attempts=2,
+            retry_backoff_seconds=0.0,
+        )
+        pipeline = PipelineService(
+            analysis_service=AnalysisService(analyzer=analyzer),
+            clarification_service=ClarificationService(generator=analyzer),
+            brief_service=BriefService(generator=analyzer),
+            deliverables_service=DeliverablesService(generator=analyzer),
+        )
+
+        result = await pipeline.run_pipeline(
+            ClientRequest(original_text=submitted, project_context="ShopEase"),
+        )
+
+        assert client.post.await_count == 5
+        assert len(result.deliverables) == 1
+        assert result.deliverables[0].title == "Web Product Search Flow"
+        # Call index 3 ran without project_brief (parallel Tier 2); call 4 regenerated with brief.
+        assert "PROJECT_BRIEF_ALIGNMENT" not in client.post.await_args_list[3].kwargs["json"]["messages"][1]["content"]
+        assert "PROJECT_BRIEF_ALIGNMENT" in client.post.await_args_list[4].kwargs["json"]["messages"][1]["content"]
