@@ -58,7 +58,7 @@ DEFAULT_SHOPEASE_PDF_PATH = (
 )
 
 _MAX_DEMO_SESSION_CACHE_TTL_SECONDS = 2700.0
-_MIN_REMAINING_TOKEN_SECONDS = 300.0
+_MIN_REMAINING_TOKEN_SECONDS = 120.0
 _SAMPLE_PDF_CACHE: dict[Path, tuple[bytes, str]] = {}
 _JUDGE_SESSION_CACHE: dict[tuple[str, str, int], tuple[JudgeDemoLoginResponse, float]] = {}
 _JUDGE_REFRESH_LOCKS: dict[tuple[int, str, str, int], asyncio.Lock] = {}

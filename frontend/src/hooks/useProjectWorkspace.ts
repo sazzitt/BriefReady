@@ -37,6 +37,7 @@ import type {
   BriefVersionDetail,
   ClientRequest,
   DocumentSummary,
+  JudgeSampleProjectResponse,
   ProjectBrief,
   ProjectSummary,
   ProjectWorkspace,
@@ -75,7 +76,7 @@ export interface RecoverableRetryAction {
 
 export function useProjectWorkspace() {
   const api = useBriefReadyApi()
-  const { status: authStatus } = useAuth()
+  const { status: authStatus, isDemoSession } = useAuth()
 
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [activeWorkspace, setActiveWorkspace] = useState<ProjectWorkspace | null>(null)
@@ -102,6 +103,8 @@ export function useProjectWorkspace() {
   const isGeneratingRef = useRef(false)
   const isLoadingSampleRef = useRef(false)
   const retrySampleRef = useRef<(() => Promise<void>) | null>(null)
+  const prefetchedSampleRef = useRef<JudgeSampleProjectResponse | null>(null)
+  const prefetchedSamplePromiseRef = useRef<Promise<JudgeSampleProjectResponse> | null>(null)
   const didWarmBackendRef = useRef(false)
   const generationAttemptRef = useRef(0)
   const generationAbortRef = useRef<AbortController | null>(null)
@@ -320,6 +323,33 @@ export function useProjectWorkspace() {
     },
     [api],
   )
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !isDemoSession) {
+      prefetchedSampleRef.current = null
+      prefetchedSamplePromiseRef.current = null
+      return
+    }
+    if (activeWorkspace !== null || prefetchedSampleRef.current || prefetchedSamplePromiseRef.current) {
+      return
+    }
+    const prefetchPromise = api.loadJudgeSampleProject()
+    prefetchedSamplePromiseRef.current = prefetchPromise
+    void prefetchPromise
+      .then((res) => {
+        if (mountedRef.current) {
+          prefetchedSampleRef.current = res
+        }
+      })
+      .catch(() => {
+        // Best-effort prefetch; manual click falls back to live request cleanly.
+      })
+      .finally(() => {
+        if (prefetchedSamplePromiseRef.current === prefetchPromise) {
+          prefetchedSamplePromiseRef.current = null
+        }
+      })
+  }, [api, authStatus, isDemoSession, activeWorkspace])
 
   useEffect(() => {
     if (authStatus === 'loading') {
@@ -618,7 +648,17 @@ export function useProjectWorkspace() {
     setRetryAction(null)
     setInfoMessage(null)
     try {
-      const res = await api.loadJudgeSampleProject()
+      const prefetched = prefetchedSampleRef.current
+      let res: JudgeSampleProjectResponse
+      if (prefetched) {
+        prefetchedSampleRef.current = null
+        res = prefetched
+      } else if (prefetchedSamplePromiseRef.current) {
+        res = await prefetchedSamplePromiseRef.current
+        prefetchedSampleRef.current = null
+      } else {
+        res = await api.loadJudgeSampleProject()
+      }
       setActiveWorkspace(res.workspace)
       setWorkspaceRevision((rev) => rev + 1)
       setProjects((prev) => upsertProjectSummary(prev, res.workspace.project))

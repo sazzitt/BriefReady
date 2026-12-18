@@ -68,6 +68,7 @@ class NvidiaNimAIAnalyzer(StructuredJsonAIAnalyzer):
         )
         self.last_response_format_mode: str = "json_schema"
         self.unsupported_parameters: set[str] = set()
+        self._disable_thinking_supported: bool = "qwen" in cleaned_model.lower()
 
     def _resolve_stage_max_tokens(self, schema_name: str) -> int:
         """Select stage-appropriate token ceiling to avoid reasoning truncation retries."""
@@ -191,6 +192,8 @@ class NvidiaNimAIAnalyzer(StructuredJsonAIAnalyzer):
                     json_schema=json_schema,
                     use_strict_schema=False,
                 )
+            if self._disable_thinking_supported:
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
 
             self.last_response_format_mode = format_mode
 
@@ -267,8 +270,9 @@ class NvidiaNimAIAnalyzer(StructuredJsonAIAnalyzer):
                 if has_next:
                     delay = _compute_backoff_delay(
                         attempt,
-                        self._retry_backoff_seconds,
+                        max(1.5, self._retry_backoff_seconds),
                         response.headers.get("retry-after"),
+                        max_seconds=5.0,
                     )
                     if delay > 0:
                         await self._sleep(delay)
@@ -323,6 +327,12 @@ class NvidiaNimAIAnalyzer(StructuredJsonAIAnalyzer):
                     raise RateLimitExceededError()
 
                 if has_next and response.status_code in {400, 422}:
+                    if self._disable_thinking_supported and (
+                        "chat_template_kwargs" in err_msg or "enable_thinking" in err_msg
+                    ):
+                        self._disable_thinking_supported = False
+                        self.unsupported_parameters.add("chat_template_kwargs")
+                        continue
                     if format_mode == "json_schema" and is_format_unsupported:
                         self.unsupported_parameters.add("response_format:json_schema")
                         format_mode = "json_object"

@@ -507,24 +507,15 @@ class ProjectPersistenceService:
             if existing is None:
                 raise NotFoundError(message="Project not found.")
 
-            if self._documents_repo is not None:
-                if hasattr(self._documents_repo, "list_for_project"):
-                    all_docs = list(
-                        await self._documents_repo.list_for_project(
-                            actor, project_id, connection=conn
-                        )
+            completed_docs = (
+                list(
+                    await self._documents_repo.list_completed_for_project(
+                        actor, project_id, connection=conn
                     )
-                    completed_docs = [
-                        doc for doc in all_docs if doc.extraction_status == "COMPLETED"
-                    ]
-                else:
-                    completed_docs = list(
-                        await self._documents_repo.list_completed_for_project(
-                            actor, project_id, connection=conn
-                        )
-                    )
-            else:
-                completed_docs = []
+                )
+                if self._documents_repo is not None
+                else []
+            )
 
         effective_request = payload or ClientRequest(
             original_text=existing.original_text,

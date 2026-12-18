@@ -230,16 +230,16 @@ Extract and classify project requirements from an unstructured client request in
 
 CLASSIFICATION RULES (strictly enforce):
 1. CONFIRMED: Client explicitly stated the requirement with concrete intent. Set clarification_needed=false and source_text to the exact supporting excerpt.
-2. UNCLEAR: Client explicitly mentioned the topic, but it is vague, approximate, tentative, or undecided (e.g., "not decided the deadline yet", "modern-looking", "budget around ₹25,000", "may need payment integration", "good performance"). Set clarification_needed=true and source_text to the exact supporting excerpt.
-3. MISSING: Essential project requirement/decision NOT mentioned anywhere in client input (e.g., omitted deadline, budget, auth, hosting). Set source_text=null and clarification_needed=true.
-- Never classify an explicitly mentioned but undecided topic as MISSING; that is UNCLEAR.
+2. UNCLEAR: Client explicitly mentioned the topic, but it is vague, approximate, tentative, or undecided (e.g., "I have not decided the deadline yet.", "I want a modern-looking website.", "My budget is around ₹25,000.", "I may need payment integration.", "I want good performance."). Set clarification_needed to true and source_text to the exact supporting excerpt.
+3. MISSING: Essential requirement/decision NOT mentioned anywhere in client input (e.g., omitted deadline, budget, auth, hosting). Set source_text to null and clarification_needed to true.
+- Never classify a topic as MISSING merely because its exact value is unavailable or undecided when the client explicitly referred to it.
 
 GROUNDING & INTEGRITY RULES:
 - Never fabricate requirements or present AI recommendations as client-requested CONFIRMED items.
 - Assign each requirement a concise domain category, priority ("HIGH", "MEDIUM", "LOW"), and source_type ("USER_INPUT", "DOCUMENT", "AI_INFERRED").
 - Set source_text ONLY from explicit input: ONE short contiguous verbatim substring (4-12 words) copied from a single line/sentence without skipping words, paraphrasing, combining lines, or "..." ellipses. Set null for MISSING.
 - Inspect DETECTED_PROJECT_PROFILE for omitted engineering essentials (e.g. Auth/Roles, Core Workflows, Validation/Errors, Storage/DB, Security/Privacy, APIs, Responsive UI, Accessibility, Performance, Notifications, Admin, Testing/Deployment); emit ONLY relevant omissions as MISSING with source_text=null, clarification_needed=true, source_type="AI_INFERRED".
-- Consolidate overlapping points into ~8-16 distinct, non-redundant requirements with sequential ids ("REQ-001", "REQ-002", ...), concise 1-sentence descriptions, verbatim original_request, and exact counts.
+- Consolidate overlapping points into 8-14 distinct, cohesive requirements with sequential ids ("REQ-001", "REQ-002", ...), crisp 1-sentence descriptions, verbatim original_request, and exact counts.
 - Respond ONLY with valid JSON matching the schema."""
 
 DOCUMENT_SYSTEM_PROMPT_ADDENDUM = """
@@ -299,7 +299,7 @@ STRICT GROUNDING RULES:
 3. NEVER place UNCLEAR, conflicting, or AI_INFERRED/MISSING items into scope_in unless resolved by a concrete answered clarification.
 4. Capture AI_RECOMMENDED_REQUIREMENTS, conflicts, and unresolved items strictly in assumptions prefixed with "[AI-Recommended] ...", "[Conflict — Needs Clarification] ...", or "Pending confirmation: ...".
 5. Include only confirmed constraints in constraints; never fabricate decisions, budgets, deadlines, or commitments.
-6. Keep title, summary, and list items concise and informative; respond ONLY with valid JSON matching the schema."""
+6. Keep title, summary (2-3 sentences), and list items concise (aim for 4-8 core objectives and consolidated scope items); respond ONLY with valid JSON matching the schema."""
 
 # Strict-mode compatible JSON schema aligned with DeliverablesResponse
 DELIVERABLES_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
@@ -351,7 +351,7 @@ Generate a concise, non-duplicate deliverables checklist grounded strictly in CO
 STRICT RULES:
 1. Generate deliverables ONLY for CONFIRMED requirements / ProjectBrief.scope_in; NEVER include UNCLEAR/MISSING items or anything in ProjectBrief.scope_out.
 2. Map every deliverable to valid requirement IDs from AnalysisResponse via related_requirement_ids (never invent IDs).
-3. Use sequential ids ("DEL-001", ...), clean categories ("Frontend", "Backend", "Design", "Testing", or null), concise 1-sentence descriptions, completed=false, and total_deliverables=len(deliverables).
+3. Group closely related confirmed requirements into 6-12 cohesive, actionable milestones (avoid 1-to-1 micro-tasks), using sequential ids ("DEL-001", ...), clean categories ("Frontend", "Backend", "Design", "Testing", or null), concise 1-sentence descriptions, completed=false, and total_deliverables=len(deliverables).
 4. Respond ONLY with valid JSON matching the schema."""
 
 
@@ -1521,16 +1521,23 @@ class StructuredJsonAIAnalyzer:
             parts.extend(
                 [
                     "",
-                    f"USER_PROVIDED_REQUIREMENTS (confirmed — eligible for scope_in / constraints):\n{json.dumps(user_confirmed, ensure_ascii=False, separators=(',', ':'))}",
+                    f"CONFIRMED_REQUIREMENTS — USER_PROVIDED_REQUIREMENTS (eligible for scope_in / constraints):\n{json.dumps(user_confirmed, ensure_ascii=False, separators=(',', ':'))}",
                 ]
             )
         if doc_confirmed:
+            doc_header = (
+                "DOCUMENT_EXTRACTED_REQUIREMENTS (confirmed — must be reflected in summary, objectives, scope_in, constraints):"
+                if user_confirmed
+                else "CONFIRMED_REQUIREMENTS — DOCUMENT_EXTRACTED_REQUIREMENTS (must be reflected in summary, objectives, scope_in, constraints):"
+            )
             parts.extend(
                 [
                     "",
-                    f"DOCUMENT_EXTRACTED_REQUIREMENTS (confirmed — must be reflected in summary, objectives, scope_in, constraints):\n{json.dumps(doc_confirmed, ensure_ascii=False, separators=(',', ':'))}",
+                    f"{doc_header}\n{json.dumps(doc_confirmed, ensure_ascii=False, separators=(',', ':'))}",
                 ]
             )
+        if not user_confirmed and not doc_confirmed:
+            parts.extend(["", "CONFIRMED_REQUIREMENTS:\n[]"])
         if resolved_items or answered_qas:
             parts.extend(
                 [

@@ -147,7 +147,7 @@ class Settings(BaseSettings):
         description="NVIDIA NIM OpenAI-compatible API base URL.",
     )
     nvidia_timeout_seconds: float = Field(
-        default=55.0,
+        default=35.0,
         gt=0.0,
         le=300.0,
         description="Timeout in seconds for NVIDIA NIM chat completion requests.",
@@ -159,7 +159,7 @@ class Settings(BaseSettings):
         description="Maximum output tokens requested per NVIDIA NIM completion.",
     )
     nvidia_retry_attempts: int = Field(
-        default=3,
+        default=2,
         ge=1,
         le=5,
         description="Total completion attempts for transient NVIDIA NIM 429/timeout/5xx/format errors.",
@@ -339,7 +339,7 @@ class Settings(BaseSettings):
         description="Password secret for the dedicated hackathon judge demo Supabase account (never exposed to frontend).",
     )
     judge_demo_rate_limit_count: int = Field(
-        default=20,
+        default=60,
         ge=1,
         le=500,
         description="Maximum judge demo authentication requests per client IP per window.",
