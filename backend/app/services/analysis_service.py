@@ -229,12 +229,38 @@ def get_configured_nvidia_analyzer() -> NvidiaNimAIAnalyzer | None:
     )
 
 
+def get_ai_readiness_summary() -> tuple[bool, bool]:
+    """Return safe non-secret (ai_ready, ai_fallback_configured) booleans."""
+    configured_count = 0
+    if settings.gemini_api_key is not None and settings.gemini_api_key.get_secret_value().strip():
+        configured_count += 1
+    if settings.groq_api_key is not None and settings.groq_api_key.get_secret_value().strip():
+        configured_count += 1
+    if (
+        settings.nvidia_api_key is not None
+        and settings.nvidia_api_key.get_secret_value().strip()
+        and (settings.nvidia_model_id or "").strip()
+    ):
+        configured_count += 1
+    return (configured_count >= 1, settings.ai_fallback_enabled and configured_count >= 2)
+
+
 def get_configured_ai_analyzer() -> Any | None:
     """Unified provider factory returning primary + automatic fallback AI analyzer."""
+    nvidia_engine: Any | None = None
+    try:
+        nvidia_engine = get_configured_nvidia_analyzer()
+    except ServiceUnavailableError:
+        if not settings.ai_fallback_enabled:
+            raise
+        logger.warning(
+            "Primary NVIDIA provider is misconfigured (missing NVIDIA_MODEL_ID); checking configured fallback providers."
+        )
+
     engines_by_name: dict[str, Any | None] = {
         "gemini": get_configured_gemini_analyzer(),
         "groq": get_configured_groq_analyzer(),
-        "nvidia": get_configured_nvidia_analyzer(),
+        "nvidia": nvidia_engine,
     }
 
     primary_pref = settings.ai_primary_provider

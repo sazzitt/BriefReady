@@ -284,7 +284,7 @@ export async function executeNewProjectGeneration(options: {
   const uploadWarnings: string[] = []
 
   try {
-    if (!hasFiles) {
+    if (!hasFiles && (!api.startGenerationJob || !api.getGenerationJobStatus)) {
       callbacks.startPipelineTimer()
       const response = await api.createAndGenerateProject(payload, signal)
       if (!callbacks.isCurrentAttempt()) {

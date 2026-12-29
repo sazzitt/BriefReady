@@ -19,6 +19,7 @@ from app.schemas.generation import (
 )
 from app.schemas.output_models import ClarificationQuestion, DeliverableItem, ProjectBrief
 from app.schemas.requirement import ClientRequest, DocumentAnalysisContext, RequirementStatus
+from app.services.ai_deadline import DEFAULT_PIPELINE_DEADLINE_SECONDS, pipeline_deadline_scope
 from app.services.analysis_service import AnalysisService, get_analysis_service
 from app.services.brief_service import BriefService, get_brief_service
 from app.services.clarification_service import ClarificationService, get_clarification_service
@@ -212,6 +213,20 @@ class PipelineService:
         stage_callback: Callable[[str], Awaitable[None] | None] | None = None,
     ) -> BriefReadyPipelineResponse:
         """Execute the full BriefReady generation workflow with stage timing logs."""
+        with pipeline_deadline_scope(DEFAULT_PIPELINE_DEADLINE_SECONDS):
+            return await self._run_pipeline_with_deadline(
+                request,
+                document_contexts=document_contexts,
+                stage_callback=stage_callback,
+            )
+
+    async def _run_pipeline_with_deadline(
+        self,
+        request: ClientRequest,
+        *,
+        document_contexts: Sequence[DocumentAnalysisContext] | None = None,
+        stage_callback: Callable[[str], Awaitable[None] | None] | None = None,
+    ) -> BriefReadyPipelineResponse:
         pipeline_t0 = time.perf_counter()
 
         # Step 1: Requirement extraction and classification

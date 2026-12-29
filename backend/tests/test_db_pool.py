@@ -128,6 +128,8 @@ class TestAsyncpgPoolLifecycle:
             "min_size": 2,
             "max_size": 8,
             "command_timeout": 15.0,
+            "timeout": 15.0,
+            "max_inactive_connection_lifetime": 180.0,
             "statement_cache_size": 0,
         }
         assert "secret_pg_pass_987" not in caplog.text

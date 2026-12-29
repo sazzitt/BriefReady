@@ -324,7 +324,7 @@ export function formatAnalysisFailureMessage(
 ): string {
   if (err instanceof BriefReadyApiError) {
     if (err.code === 'NETWORK_ERROR' || err.status === 0) {
-      return 'Network request failed while running analysis. Check your connection and retry.'
+      return 'Network request failed — unable to reach BriefReady API (server may be waking up or restarting). Check your connection and retry.'
     }
     if (err.status === 408 || err.code === 'REQUEST_TIMEOUT') {
       return 'The analysis request timed out while waiting for BriefReady API. Please retry — your project and uploaded documents are saved.'

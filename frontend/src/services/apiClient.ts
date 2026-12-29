@@ -244,9 +244,13 @@ export function createApiClient(config: ApiClientConfig) {
       ) {
         throw err
       }
-      const message =
-        err instanceof Error && err.message
-          ? `Network request failed: ${err.message}`
+      const rawMessage = err instanceof Error ? err.message : ''
+      const isBrowserFetchFailure =
+        err instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(rawMessage)
+      const message = isBrowserFetchFailure
+        ? 'Unable to reach BriefReady API (the server may be waking up, deploying, or temporarily unreachable). Please retry in a few seconds.'
+        : rawMessage
+          ? `Network request failed: ${rawMessage}`
           : 'Network request failed while contacting BriefReady API.'
       throw new BriefReadyApiError({
         status: 0,

@@ -14,6 +14,9 @@ from app.services import analysis_service as analysis_service_module
 def isolate_from_local_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Ensure automated tests never depend on backend/.env or make live external calls."""
     monkeypatch.setattr(analysis_service_module.settings, "groq_api_key", None)
+    monkeypatch.setattr(analysis_service_module.settings, "gemini_api_key", None)
+    monkeypatch.setattr(analysis_service_module.settings, "nvidia_api_key", None)
+    monkeypatch.setattr(analysis_service_module.settings, "nvidia_model_id", None)
     monkeypatch.setattr(config_module.settings, "database_url", None)
     monkeypatch.setattr(config_module.settings, "supabase_url", None)
     monkeypatch.setattr(config_module.settings, "supabase_jwt_secret", None)

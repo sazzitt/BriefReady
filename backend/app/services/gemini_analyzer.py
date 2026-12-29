@@ -15,6 +15,7 @@ from app.core.exceptions import (
     RateLimitExceededError,
     ServiceUnavailableError,
 )
+from app.services.ai_deadline import clamp_request_timeout, has_budget_for_retry
 from app.services.groq_analyzer import StructuredJsonAIAnalyzer, _compute_backoff_delay
 
 logger = logging.getLogger(__name__)
@@ -131,6 +132,11 @@ class GeminiAIAnalyzer(StructuredJsonAIAnalyzer):
 
         for attempt in range(1, self._max_attempts + 1):
             has_next = attempt < self._max_attempts
+            effective_timeout = clamp_request_timeout(self._timeout_seconds)
+            if effective_timeout is None:
+                raise AIProviderTimeoutError(
+                    message="AI analysis deadline reached before finishing. Please retry.",
+                )
             generation_config: dict[str, Any] = {
                 "temperature": 0.1,
                 "maxOutputTokens": attempt_max_tokens,
@@ -152,17 +158,17 @@ class GeminiAIAnalyzer(StructuredJsonAIAnalyzer):
                     endpoint,
                     headers=headers,
                     json=payload,
-                    timeout=self._timeout_seconds,
+                    timeout=effective_timeout,
                 )
             except httpx.TimeoutException as exc:
                 logger.warning(
                     "Gemini request timed out after %ss: model=%s attempt=%d/%d",
-                    self._timeout_seconds,
+                    effective_timeout,
                     self._model,
                     attempt,
                     self._max_attempts,
                 )
-                if has_next:
+                if has_next and has_budget_for_retry(3.0):
                     delay = _compute_backoff_delay(attempt, self._retry_backoff_seconds)
                     if delay > 0:
                         await self._sleep(delay)
@@ -176,7 +182,7 @@ class GeminiAIAnalyzer(StructuredJsonAIAnalyzer):
                     attempt,
                     self._max_attempts,
                 )
-                if has_next:
+                if has_next and has_budget_for_retry(3.0):
                     delay = _compute_backoff_delay(attempt, self._retry_backoff_seconds)
                     if delay > 0:
                         await self._sleep(delay)
@@ -217,7 +223,7 @@ class GeminiAIAnalyzer(StructuredJsonAIAnalyzer):
                     attempt,
                     self._max_attempts,
                 )
-                if has_next:
+                if has_next and has_budget_for_retry(3.0):
                     delay = _compute_backoff_delay(
                         attempt,
                         self._retry_backoff_seconds,
@@ -236,7 +242,7 @@ class GeminiAIAnalyzer(StructuredJsonAIAnalyzer):
                     attempt,
                     self._max_attempts,
                 )
-                if has_next:
+                if has_next and has_budget_for_retry(3.0):
                     delay = _compute_backoff_delay(attempt, self._retry_backoff_seconds)
                     if delay > 0:
                         await self._sleep(delay)

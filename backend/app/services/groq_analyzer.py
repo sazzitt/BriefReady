@@ -28,6 +28,11 @@ from app.schemas.generation import (
     ProjectBriefRequest,
 )
 from app.schemas.output_models import ClarificationQuestion, DeliverableItem, ProjectBrief
+from app.services.ai_deadline import (
+    clamp_request_timeout,
+    get_remaining_pipeline_budget,
+    has_budget_for_retry,
+)
 from app.services.requirement_intelligence import (
     consolidate_multisource_requirements,
     infer_project_type_profile,
@@ -1252,12 +1257,15 @@ class StructuredJsonAIAnalyzer:
         )
 
         retry_feedback: str | None = None
-        schema_bonus_available = self._max_attempts >= 2
-        effective_max_attempts = self._max_attempts
+        has_active_deadline = get_remaining_pipeline_budget() is not None
+        schema_bonus_available = self._max_attempts >= 2 and not has_active_deadline
+        effective_max_attempts = (
+            min(self._max_attempts, 2) if has_active_deadline else self._max_attempts
+        )
         validation_attempt = 0
         while validation_attempt < effective_max_attempts:
             validation_attempt += 1
-            has_next = validation_attempt < effective_max_attempts
+            has_next = validation_attempt < effective_max_attempts and has_budget_for_retry(5.0)
             user_prompt = (
                 f"{base_prompt}\n\n{retry_feedback}"
                 if retry_feedback is not None
@@ -2022,6 +2030,11 @@ class GroqAIAnalyzer(StructuredJsonAIAnalyzer):
 
         for attempt in range(1, self._max_attempts + 1):
             has_next = attempt < self._max_attempts
+            effective_timeout = clamp_request_timeout(self._timeout_seconds)
+            if effective_timeout is None:
+                raise AIProviderTimeoutError(
+                    message="AI analysis deadline reached before finishing. Please retry.",
+                )
             create_kwargs: dict[str, Any] = {
                 "model": self._model,
                 "messages": [
@@ -2030,6 +2043,7 @@ class GroqAIAnalyzer(StructuredJsonAIAnalyzer):
                 ],
                 "temperature": 0.1,
                 "max_completion_tokens": attempt_max_tokens,
+                "timeout": effective_timeout,
                 "response_format": self._build_response_format(
                     schema_name=schema_name,
                     json_schema=json_schema,
@@ -2058,7 +2072,7 @@ class GroqAIAnalyzer(StructuredJsonAIAnalyzer):
                     attempt,
                     self._max_attempts,
                 )
-                if has_next:
+                if has_next and has_budget_for_retry(3.0):
                     delay = _compute_backoff_delay(
                         attempt,
                         self._retry_backoff_seconds,
@@ -2071,7 +2085,7 @@ class GroqAIAnalyzer(StructuredJsonAIAnalyzer):
             except groq.APITimeoutError as exc:
                 logger.warning(
                     "Groq request timed out after %ss: model=%s",
-                    self._timeout_seconds,
+                    effective_timeout,
                     self._model,
                 )
                 raise AIProviderTimeoutError() from exc
@@ -2083,7 +2097,7 @@ class GroqAIAnalyzer(StructuredJsonAIAnalyzer):
                     attempt,
                     self._max_attempts,
                 )
-                if has_next:
+                if has_next and has_budget_for_retry(3.0):
                     delay = _compute_backoff_delay(attempt, self._retry_backoff_seconds)
                     if delay > 0:
                         await self._sleep(delay)

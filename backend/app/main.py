@@ -14,7 +14,7 @@ from app.core.auth import get_jwt_verifier
 from app.core.config import Settings, settings
 from app.core.exceptions import UnhandledExceptionJSONMiddleware, register_exception_handlers
 from app.db.pool import close_db_pool, init_db_pool
-from app.services.analysis_service import close_analysis_resources
+from app.services.analysis_service import close_analysis_resources, get_ai_readiness_summary
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +57,16 @@ def _build_lifespan(
         warmup_task: asyncio.Task[None] | None = None
         try:
             await init_db_pool(resolved_settings)
+            ai_ready, ai_fallback_configured = get_ai_readiness_summary()
+            if not ai_ready:
+                logger.warning(
+                    "No AI provider is fully configured; analysis endpoints will return 503."
+                )
+            elif resolved_settings.ai_fallback_enabled and not ai_fallback_configured:
+                logger.warning(
+                    "AI fallback is enabled, but only one AI provider is configured. "
+                    "Add a secondary provider key (e.g., GEMINI_API_KEY or GROQ_API_KEY) for automatic failover."
+                )
             warmup_task = asyncio.create_task(_prewarm_auth_jwks(resolved_settings))
             yield
         finally:

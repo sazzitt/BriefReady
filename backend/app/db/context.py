@@ -202,15 +202,29 @@ async def tenant_transaction(
         )
 
     target_pool = pool if pool is not None else get_db_pool()
-    async with target_pool.acquire() as connection:
-        async with connection.transaction():
-            await apply_tenant_context(
-                connection,
-                actor_user_id=normalized_user_id,
-                claim_token_hash=normalized_claim_hash,
-                share_token_hash=normalized_share_hash or None,
-            )
-            yield connection
+    # Retry once strictly during acquire/setup if an idle pooled socket was closed remotely.
+    for setup_attempt in range(2):
+        setup_complete = False
+        try:
+            async with target_pool.acquire() as connection:
+                async with connection.transaction():
+                    await apply_tenant_context(
+                        connection,
+                        actor_user_id=normalized_user_id,
+                        claim_token_hash=normalized_claim_hash,
+                        share_token_hash=normalized_share_hash or None,
+                    )
+                    setup_complete = True
+                    yield connection
+                    return
+        except (
+            asyncpg.ConnectionDoesNotExistError,
+            asyncpg.InterfaceError,
+            ConnectionResetError,
+            BrokenPipeError,
+        ):
+            if setup_complete or setup_attempt == 1:
+                raise
 
 
 @asynccontextmanager

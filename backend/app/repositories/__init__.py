@@ -8,6 +8,7 @@ from app.repositories.clarifications_repository import ClarificationsRepository
 from app.repositories.client_review_repository import ClientReviewRepository
 from app.repositories.deliverables_repository import DeliverablesRepository
 from app.repositories.documents_repository import DocumentsRepository
+from app.repositories.generation_jobs_repository import GenerationJobsRepository
 from app.repositories.models import (
     VALID_APPROVAL_STATUSES,
     VALID_BRIEF_SOURCE_TYPES,
@@ -28,6 +29,7 @@ from app.repositories.models import (
     DocumentExtractionStatus,
     DocumentFormat,
     DocumentPageSegmentRecord,
+    GenerationJobRecord,
     ProjectBriefRecord,
     ProjectBriefReviewRecord,
     ProjectBriefVersionRecord,
@@ -71,6 +73,8 @@ __all__ = [
     "DocumentFormat",
     "DocumentPageSegmentRecord",
     "DocumentsRepository",
+    "GenerationJobRecord",
+    "GenerationJobsRepository",
     "ProjectBriefRecord",
     "ProjectBriefReviewRecord",
     "ProjectBriefVersionRecord",

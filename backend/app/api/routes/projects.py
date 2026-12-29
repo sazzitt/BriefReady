@@ -265,7 +265,7 @@ async def get_project_generation_job_status(
     job_service: GenerationJobService = Depends(get_generation_job_service),
 ) -> GenerationJobStatusResponse:
     """Retrieve tracked generation progress or completed workspace for the active caller."""
-    return job_service.get_status(
+    return await job_service.get_status_async(
         actor_ctx.actor, project_id=project_id, job_id=job_id
     )
 

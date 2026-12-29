@@ -172,7 +172,7 @@ class JudgeDemoRateLimiter(SlidingWindowRateLimiter):
         max_requests: int,
         window_seconds: int,
         use_shared_store: bool = True,
-        fail_closed_on_store_error: bool = True,
+        fail_closed_on_store_error: bool = False,
     ) -> None:
         # Reuse existing DB-allowed 'public_review' scope with disjoint 'judge_demo_login:' actor prefix.
         super().__init__(

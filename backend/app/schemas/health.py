@@ -10,3 +10,6 @@ class HealthResponse(BaseModel):
     service: str
     version: str
     environment: str
+    database_ready: bool = False
+    ai_ready: bool = False
+    ai_fallback_configured: bool = False

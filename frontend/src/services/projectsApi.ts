@@ -75,6 +75,9 @@ function isRecoverableColdStartError(err: unknown): boolean {
   if (status === 401 || status === 403 || status === 404 || status === 422 || status === 429) {
     return false
   }
+  if (status === 503 && /not configured/i.test(err.message)) {
+    return false
+  }
   return (
     status === 0 ||
     status === 408 ||
@@ -680,10 +683,10 @@ export function createBriefReadyApi(client: ApiClient) {
             method: 'POST',
             includeAuth: false,
             includeClaimToken: false,
-            timeoutMs: 75_000,
+            timeoutMs: 45_000,
             signal,
           }),
-        { signal },
+        { maxRetries: 1, retryDelayMs: 1500, signal },
       )
     },
 
@@ -701,10 +704,10 @@ export function createBriefReadyApi(client: ApiClient) {
               ? { Authorization: `Bearer ${normalizedOverride}` }
               : undefined,
             includeClaimToken: false,
-            timeoutMs: 90_000,
+            timeoutMs: 60_000,
             signal,
           }),
-        { signal },
+        { maxRetries: 1, retryDelayMs: 1500, signal },
       )
     },
   }

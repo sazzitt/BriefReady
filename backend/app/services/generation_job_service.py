@@ -13,7 +13,8 @@ import asyncpg
 from fastapi import Depends
 
 from app.core.exceptions import AppException, NotFoundError
-from app.repositories import DbActor
+from app.db.pool import is_db_pool_ready
+from app.repositories import DbActor, GenerationJobRecord, GenerationJobsRepository
 from app.schemas.persistence import (
     GenerationJobStage,
     GenerationJobStatus,
@@ -21,6 +22,7 @@ from app.schemas.persistence import (
     ProjectWorkspaceResponse,
 )
 from app.schemas.requirement import ClientRequest
+from app.services.ai_deadline import pipeline_deadline_scope
 from app.services.project_service import (
     ProjectPersistenceService,
     get_project_persistence_service,
@@ -31,6 +33,8 @@ logger = logging.getLogger(__name__)
 _JOB_RETENTION_SECONDS = 900.0
 _MAX_RETAINED_FINISHED_JOBS = 200
 _DEFAULT_MAX_JOB_DURATION_SECONDS = 210.0
+_PIPELINE_BUDGET_SECONDS = 180.0
+_STALE_PERSISTED_JOB_GRACE_SECONDS = 30.0
 _VALID_STAGES: frozenset[str] = frozenset(
     {
         "queued",
@@ -86,10 +90,67 @@ class _TrackedGenerationJob:
 class GenerationJobManager:
     """Tracks in-flight and recently completed analysis jobs per tenant & project."""
 
-    def __init__(self, *, max_job_duration_seconds: float = _DEFAULT_MAX_JOB_DURATION_SECONDS) -> None:
+    def __init__(
+        self,
+        *,
+        max_job_duration_seconds: float = _DEFAULT_MAX_JOB_DURATION_SECONDS,
+        jobs_repo: GenerationJobsRepository | None = None,
+    ) -> None:
         self._jobs: dict[UUID, _TrackedGenerationJob] = {}
         self._active_by_project: dict[tuple[str, UUID], UUID] = {}
         self._max_job_duration_seconds = max(0.01, max_job_duration_seconds)
+        self._jobs_repo = jobs_repo or GenerationJobsRepository()
+        self._persistent_table_missing = False
+
+    def _can_persist_jobs(self) -> bool:
+        return is_db_pool_ready() and not self._persistent_table_missing
+
+    def _handle_persistence_error(self, operation: str, exc: Exception) -> None:
+        if isinstance(exc, asyncpg.UndefinedTableError):
+            if not self._persistent_table_missing:
+                self._persistent_table_missing = True
+                logger.warning(
+                    "public.generation_jobs migration not yet applied; falling back to in-memory tracking: op=%s",
+                    operation,
+                )
+            return
+        logger.warning(
+            "Generation job persistence failed (continuing safely): op=%s error_type=%s",
+            operation,
+            type(exc).__name__,
+        )
+
+    def _is_persisted_job_stale(self, record: GenerationJobRecord) -> bool:
+        if record.status not in {"PENDING", "RUNNING"}:
+            return False
+        age_seconds = (_now_utc() - record.updated_at).total_seconds()
+        return age_seconds > (self._max_job_duration_seconds + _STALE_PERSISTED_JOB_GRACE_SECONDS)
+
+    @staticmethod
+    def _record_to_response(
+        record: GenerationJobRecord,
+        *,
+        workspace: ProjectWorkspaceResponse | None = None,
+    ) -> GenerationJobStatusResponse:
+        status: GenerationJobStatus = (
+            record.status
+            if record.status in {"PENDING", "RUNNING", "COMPLETED", "FAILED"}
+            else "FAILED"
+        )  # type: ignore[assignment]
+        stage: GenerationJobStage = (
+            record.stage if record.stage in _VALID_STAGES else "failed"
+        )  # type: ignore[assignment]
+        return GenerationJobStatusResponse(
+            job_id=record.id,
+            project_id=record.project_id,
+            status=status,
+            stage=stage,
+            started_at=record.started_at,
+            updated_at=record.updated_at,
+            workspace=workspace if status == "COMPLETED" else None,
+            error_code=record.error_code if status == "FAILED" else None,
+            error_message=record.error_message if status == "FAILED" else None,
+        )
 
     def _prune_finished(self) -> None:
         now_mono = time.monotonic()
@@ -143,6 +204,33 @@ class GenerationJobManager:
                 return existing_job.to_response()
             self._active_by_project.pop(active_key, None)
 
+        if self._can_persist_jobs():
+            try:
+                persisted_active = await self._jobs_repo.get_active_for_project(
+                    actor, project_id=project_id
+                )
+                if persisted_active is not None:
+                    if not self._is_persisted_job_stale(persisted_active):
+                        logger.info(
+                            "Reusing persisted active generation job: project_id=%s job_id=%s stage=%s",
+                            project_id,
+                            persisted_active.id,
+                            persisted_active.stage,
+                        )
+                        return self._record_to_response(persisted_active)
+                    await self._jobs_repo.mark_failed(
+                        actor,
+                        project_id=project_id,
+                        job_id=persisted_active.id,
+                        error_code="SERVICE_UNAVAILABLE",
+                        error_message=(
+                            "The previous analysis job was interrupted by a server restart. "
+                            "Your project and documents are intact; starting a fresh run."
+                        ),
+                    )
+            except Exception as exc:
+                self._handle_persistence_error("get_active_for_project", exc)
+
         job_id = uuid4()
         job = _TrackedGenerationJob(
             job_id=job_id,
@@ -154,10 +242,57 @@ class GenerationJobManager:
         self._jobs[job_id] = job
         self._active_by_project[active_key] = job_id
 
+        if self._can_persist_jobs():
+            try:
+                await self._jobs_repo.create_job(
+                    actor,
+                    job_id=job_id,
+                    project_id=project_id,
+                    status="RUNNING",
+                    stage="analyzing_requirements",
+                )
+            except Exception as exc:
+                self._handle_persistence_error("create_job", exc)
+
+        async def _persist_stage(stage: str) -> None:
+            if not self._can_persist_jobs():
+                return
+            try:
+                await self._jobs_repo.update_stage(
+                    actor, project_id=project_id, job_id=job_id, stage=stage
+                )
+            except Exception as exc:
+                self._handle_persistence_error("update_stage", exc)
+
+        async def _persist_completed() -> None:
+            if not self._can_persist_jobs():
+                return
+            try:
+                await self._jobs_repo.mark_completed(
+                    actor, project_id=project_id, job_id=job_id
+                )
+            except Exception as exc:
+                self._handle_persistence_error("mark_completed", exc)
+
+        async def _persist_failed(error_code: str, error_message: str) -> None:
+            if not self._can_persist_jobs():
+                return
+            try:
+                await self._jobs_repo.mark_failed(
+                    actor,
+                    project_id=project_id,
+                    job_id=job_id,
+                    error_code=error_code,
+                    error_message=error_message,
+                )
+            except Exception as exc:
+                self._handle_persistence_error("mark_failed", exc)
+
         async def _on_stage(stage: str) -> None:
             if stage in _VALID_STAGES and job.status == "RUNNING":
                 job.stage = stage  # type: ignore[assignment]
                 job.updated_at = _now_utc()
+                await _persist_stage(stage)
 
         async def _run_job() -> None:
             started_mono = time.monotonic()
@@ -167,20 +302,23 @@ class GenerationJobManager:
                 job_id,
                 job.stage,
             )
+            effective_budget = min(_PIPELINE_BUDGET_SECONDS, self._max_job_duration_seconds)
             try:
-                workspace = await asyncio.wait_for(
-                    project_service.generate_for_existing_project(
-                        actor,
-                        project_id,
-                        payload,
-                        stage_callback=_on_stage,
-                    ),
-                    timeout=self._max_job_duration_seconds,
-                )
+                with pipeline_deadline_scope(effective_budget):
+                    workspace = await asyncio.wait_for(
+                        project_service.generate_for_existing_project(
+                            actor,
+                            project_id,
+                            payload,
+                            stage_callback=_on_stage,
+                        ),
+                        timeout=self._max_job_duration_seconds,
+                    )
                 job.workspace = workspace
                 job.stage = "completed"
                 job.status = "COMPLETED"
                 job.updated_at = _now_utc()
+                await _persist_completed()
                 logger.info(
                     "Generation job completed: project_id=%s job_id=%s duration_ms=%.1f",
                     project_id,
@@ -197,6 +335,7 @@ class GenerationJobManager:
                     "Your existing project and documents are intact; please retry."
                 )
                 job.updated_at = _now_utc()
+                await _persist_failed(job.error_code, job.error_message)
                 logger.warning(
                     "Generation job hit watchdog timeout: project_id=%s job_id=%s failed_stage=%s duration_ms=%.1f",
                     project_id,
@@ -211,6 +350,7 @@ class GenerationJobManager:
                 job.error_code = exc.code
                 job.error_message = exc.message
                 job.updated_at = _now_utc()
+                await _persist_failed(job.error_code, job.error_message)
                 logger.warning(
                     "Generation job failed cleanly: project_id=%s job_id=%s failed_stage=%s code=%s duration_ms=%.1f",
                     project_id,
@@ -229,6 +369,7 @@ class GenerationJobManager:
                     "No incomplete results were saved; please retry."
                 )
                 job.updated_at = _now_utc()
+                await _persist_failed(job.error_code, job.error_message)
                 logger.error(
                     "Generation job database failure: project_id=%s job_id=%s failed_stage=%s error_type=%s duration_ms=%.1f",
                     project_id,
@@ -244,6 +385,7 @@ class GenerationJobManager:
                 job.error_code = "INTERNAL_SERVER_ERROR"
                 job.error_message = "Failed to generate project analysis. Please retry."
                 job.updated_at = _now_utc()
+                await _persist_failed(job.error_code, job.error_message)
                 logger.error(
                     "Unexpected generation job failure: project_id=%s job_id=%s failed_stage=%s error_type=%s duration_ms=%.1f",
                     project_id,
@@ -275,6 +417,71 @@ class GenerationJobManager:
             raise NotFoundError(message="Generation job was not found.")
         return job.to_response()
 
+    async def get_job_status_async(
+        self,
+        *,
+        actor: DbActor,
+        project_id: UUID,
+        job_id: UUID,
+        project_service: ProjectPersistenceService | None = None,
+    ) -> GenerationJobStatusResponse:
+        """Retrieve in-memory job status fast, falling back to PostgreSQL after restarts."""
+        self._prune_finished()
+        owner_key = _actor_key(actor)
+        job = self._jobs.get(job_id)
+        if job is not None:
+            if job.project_id != project_id or job.actor_key != owner_key:
+                raise NotFoundError(message="Generation job was not found.")
+            return job.to_response()
+
+        if self._can_persist_jobs():
+            try:
+                record = await self._jobs_repo.get_by_id(
+                    actor, project_id=project_id, job_id=job_id
+                )
+            except Exception as exc:
+                self._handle_persistence_error("get_by_id", exc)
+                record = None
+
+            if record is not None:
+                if self._is_persisted_job_stale(record):
+                    err_code = "SERVICE_UNAVAILABLE"
+                    err_msg = (
+                        "The server restarted while running analysis. "
+                        "Your project and documents are intact; please retry."
+                    )
+                    try:
+                        updated = await self._jobs_repo.mark_failed(
+                            actor,
+                            project_id=project_id,
+                            job_id=job_id,
+                            error_code=err_code,
+                            error_message=err_msg,
+                        )
+                        if updated is not None:
+                            record = updated
+                    except Exception as exc:
+                        self._handle_persistence_error("mark_failed_stale", exc)
+                        return GenerationJobStatusResponse(
+                            job_id=record.id,
+                            project_id=record.project_id,
+                            status="FAILED",
+                            stage="failed",
+                            started_at=record.started_at,
+                            updated_at=_now_utc(),
+                            workspace=None,
+                            error_code=err_code,
+                            error_message=err_msg,
+                        )
+                    return self._record_to_response(record)
+
+                workspace: ProjectWorkspaceResponse | None = None
+                if record.status == "COMPLETED" and project_service is not None:
+                    workspace = await project_service.get_workspace(actor, project_id)
+                return self._record_to_response(record, workspace=workspace)
+
+        raise NotFoundError(message="Generation job was not found.")
+
     def clear_for_tests(self) -> None:
         """Cancel pending tasks cleanly and clear in-memory registry for unit tests."""
         for job in list(self._jobs.values()):
@@ -282,6 +489,7 @@ class GenerationJobManager:
                 job.task.cancel()
         self._jobs.clear()
         self._active_by_project.clear()
+        self._persistent_table_missing = False
 
 
 _default_job_manager = GenerationJobManager()
@@ -329,6 +537,20 @@ class GenerationJobService:
             actor=actor,
             project_id=project_id,
             job_id=job_id,
+        )
+
+    async def get_status_async(
+        self,
+        actor: DbActor,
+        *,
+        project_id: UUID,
+        job_id: UUID,
+    ) -> GenerationJobStatusResponse:
+        return await self._manager.get_job_status_async(
+            actor=actor,
+            project_id=project_id,
+            job_id=job_id,
+            project_service=self._project_service,
         )
 
 

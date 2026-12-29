@@ -519,3 +519,18 @@ class SharedClarificationRequestRecord:
     resolved_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class GenerationJobRecord:
+    """Persisted background AI generation job row from public.generation_jobs."""
+
+    id: UUID
+    project_id: UUID
+    status: str
+    stage: str
+    error_code: str | None
+    error_message: str | None
+    started_at: datetime
+    updated_at: datetime
+    completed_at: datetime | None
