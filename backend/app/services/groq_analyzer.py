@@ -632,7 +632,7 @@ def _compute_backoff_delay(
     max_seconds: float = 3.0,
     max_retry_after_seconds: float = 25.0,
 ) -> float:
-    """Compute bounded retry delay, honoring numeric Retry-After headers cleanly."""
+    """Compute bounded retry delay, honoring Retry-After and active pipeline deadlines."""
     if base_seconds <= 0.0:
         return 0.0
     if retry_after_header:
@@ -641,8 +641,15 @@ def _compute_backoff_delay(
         except ValueError:
             parsed = -1.0
         if parsed >= 0.0:
-            return min(max_retry_after_seconds, parsed)
-    return min(max_seconds, base_seconds * (2 ** max(0, attempt - 1)))
+            delay = min(max_retry_after_seconds, parsed)
+        else:
+            delay = min(max_seconds, base_seconds * (2 ** max(0, attempt - 1)))
+    else:
+        delay = min(max_seconds, base_seconds * (2 ** max(0, attempt - 1)))
+    remaining = get_remaining_pipeline_budget()
+    if remaining is not None:
+        return max(0.0, min(delay, remaining - 3.0))
+    return delay
 
 
 def _extract_retry_after_from_exc(exc: Exception) -> str | None:
@@ -2123,7 +2130,7 @@ class GroqAIAnalyzer(StructuredJsonAIAnalyzer):
                         message="Submitted request and documents exceed the AI model context limit. Shorten the input or remove oversized files and retry.",
                     ) from exc
                 if error_code in {"rate_limit_exceeded", "tokens_exceeded"}:
-                    if has_next:
+                    if has_next and has_budget_for_retry(3.0):
                         delay = _compute_backoff_delay(
                             attempt,
                             self._retry_backoff_seconds,

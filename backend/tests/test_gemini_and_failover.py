@@ -559,7 +559,12 @@ class TestFailoverAndUnifiedFactory:
 
         async def _groq_create(**kwargs: object) -> object:
             schema_name = kwargs["response_format"]["json_schema"]["name"]
-            payload = brief_payload if schema_name == "briefready_project_brief" else clarifications_payload
+            if schema_name == "briefready_project_brief":
+                payload = brief_payload
+            elif schema_name == "briefready_deliverables_response":
+                payload = deliverables_payload
+            else:
+                payload = clarifications_payload
             return type(
                 "Comp",
                 (),
@@ -674,3 +679,79 @@ class TestFailoverAndUnifiedFactory:
         assert s.ai_primary_provider == "gemini"
         assert s.gemini_model == "gemini-3.8-flash"
         assert s.ai_fallback_enabled is True
+
+    @pytest.mark.anyio
+    async def test_failover_circuit_breaker_skips_cooling_provider_and_clears_on_recovery(self) -> None:
+        submitted = "Users can sign in."
+        ok_analysis = AnalysisResponse(
+            original_request=submitted,
+            requirements=[
+                Requirement(
+                    id="REQ-001",
+                    title="Login",
+                    description="Users sign in.",
+                    status=RequirementStatus.CONFIRMED,
+                    source_text="Users can sign in.",
+                    clarification_needed=False,
+                )
+            ],
+            total_requirements=1,
+            confirmed_count=1,
+            unclear_count=0,
+            missing_count=0,
+        )
+        primary = AsyncMock()
+        primary.is_closed = False
+        primary.model_name = "gemini-slow"
+        primary.analyze_request.side_effect = AIProviderTimeoutError()
+
+        fallback = AsyncMock()
+        fallback.is_closed = False
+        fallback.model_name = "openai/gpt-oss-120b"
+        fallback.analyze_request.return_value = ok_analysis
+
+        wrapper = FailoverAIAnalyzer(
+            primary=primary,
+            fallback=fallback,
+            primary_name="gemini",
+            fallback_name="groq",
+        )
+        # First call times out on gemini and fails over to groq
+        res1 = await wrapper.analyze_request(ClientRequest(original_text=submitted))
+        assert res1.total_requirements == 1
+        assert primary.analyze_request.await_count == 1
+        assert fallback.analyze_request.await_count == 1
+
+        # Second call skips cooling gemini immediately and routes straight to healthy groq
+        res2 = await wrapper.analyze_request(ClientRequest(original_text=submitted))
+        assert res2.total_requirements == 1
+        assert primary.analyze_request.await_count == 1
+        assert fallback.analyze_request.await_count == 2
+
+        # When every provider is cooling, wrapper still tries least-recently-failed as last resort
+        wrapper._cooldown_until["groq"] = wrapper._cooldown_until["gemini"] + 10.0
+        primary.analyze_request.side_effect = None
+        primary.analyze_request.return_value = ok_analysis
+        res3 = await wrapper.analyze_request(ClientRequest(original_text=submitted))
+        assert res3.total_requirements == 1
+        assert primary.analyze_request.await_count == 2
+        assert "gemini" not in wrapper._cooldown_until
+
+    def test_pipeline_paces_sequentially_when_failover_wraps_groq_primary(self) -> None:
+        groq_primary = GroqAIAnalyzer(api_key="gsk_test", retry_backoff_seconds=0.5)
+        gemini_fb = AsyncMock()
+        gemini_fb.is_closed = False
+        gemini_fb.model_name = "gemini-3.8-flash"
+        wrapper = FailoverAIAnalyzer(
+            primary=groq_primary,
+            fallback=gemini_fb,
+            primary_name="groq",
+            fallback_name="gemini",
+        )
+        pipeline = PipelineService(
+            analysis_service=AnalysisService(analyzer=wrapper),
+            clarification_service=ClarificationService(generator=wrapper),
+            brief_service=BriefService(generator=wrapper),
+            deliverables_service=DeliverablesService(generator=wrapper),
+        )
+        assert pipeline._get_groq_tpm_pacing_seconds() > 0.0

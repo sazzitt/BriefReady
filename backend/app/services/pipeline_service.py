@@ -195,14 +195,16 @@ class PipelineService:
         return None
 
     def _get_groq_tpm_pacing_seconds(self) -> float:
-        """Return inter-stage pacing delay when running standalone Groq (8k TPM free tier)."""
+        """Return inter-stage pacing delay when Groq is the primary engine (8k TPM free tier)."""
+        from app.services.ai_provider import FailoverAIAnalyzer
         from app.services.groq_analyzer import GroqAIAnalyzer
 
         engine = getattr(self._analysis_service, "_analyzer", None)
-        if type(engine) is GroqAIAnalyzer:
-            backoff = getattr(engine, "_retry_backoff_seconds", 0.0)
+        primary = engine._primary if isinstance(engine, FailoverAIAnalyzer) else engine
+        if type(primary) is GroqAIAnalyzer:
+            backoff = getattr(primary, "_retry_backoff_seconds", 0.0)
             if isinstance(backoff, (int, float)) and backoff > 0.0:
-                return min(1.5, float(backoff) * 2.0)
+                return min(2.0, float(backoff) * 2.0)
         return 0.0
 
     async def run_pipeline(

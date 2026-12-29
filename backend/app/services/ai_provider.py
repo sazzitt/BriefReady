@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Sequence
 
 from app.core.exceptions import (
@@ -22,6 +23,9 @@ from app.schemas.requirement import ClientRequest, DocumentAnalysisContext
 from app.services.groq_analyzer import StructuredJsonAIAnalyzer
 
 logger = logging.getLogger(__name__)
+
+_TIMEOUT_COOLDOWN_SECONDS = 120.0
+_RATE_LIMIT_COOLDOWN_SECONDS = 15.0
 
 
 class FailoverAIAnalyzer:
@@ -46,6 +50,7 @@ class FailoverAIAnalyzer:
         ]
         self._last_used_model: str = getattr(primary, "model_name", primary_name)
         self._closed = False
+        self._cooldown_until: dict[str, float] = {}
 
     @property
     def model_name(self) -> str:
@@ -73,38 +78,66 @@ class FailoverAIAnalyzer:
                     type(exc).__name__,
                 )
 
+    def _ordered_candidates(self) -> list[tuple[str, StructuredJsonAIAnalyzer]]:
+        """Order configured providers with healthy entries first and cooling ones last."""
+        all_candidates: list[tuple[str, StructuredJsonAIAnalyzer]] = [
+            (self._primary_name, self._primary),
+            *self._extra_fallbacks,
+        ]
+        now = time.monotonic()
+        healthy: list[tuple[str, StructuredJsonAIAnalyzer]] = []
+        cooling: list[tuple[float, int, str, StructuredJsonAIAnalyzer]] = []
+        for idx, (name, engine) in enumerate(all_candidates):
+            if engine is None or engine.is_closed:
+                continue
+            expires = self._cooldown_until.get(name, 0.0)
+            if now >= expires:
+                healthy.append((name, engine))
+            else:
+                cooling.append((expires, idx, name, engine))
+        if healthy:
+            return healthy + [(name, engine) for _, _, name, engine in sorted(cooling)]
+        return [(name, engine) for _, _, name, engine in sorted(cooling)]
+
+    def _record_provider_failure(self, provider_name: str, exc: Exception) -> None:
+        cooldown = (
+            _RATE_LIMIT_COOLDOWN_SECONDS
+            if isinstance(exc, RateLimitExceededError)
+            else _TIMEOUT_COOLDOWN_SECONDS
+        )
+        self._cooldown_until[provider_name] = time.monotonic() + cooldown
+
     async def _invoke_with_fallback(self, operation: str, fn_name: str, *args: object, **kwargs: object):
         if self._closed:
             raise ServiceUnavailableError(
                 message="AI analysis client is closed and unavailable.",
             )
-        try:
-            method = getattr(self._primary, fn_name)
-            result = await method(*args, **kwargs)
-            self._last_used_model = getattr(self._primary, "model_name", self._primary_name)
-            return result
-        except (RateLimitExceededError, ServiceUnavailableError, AIProviderTimeoutError) as exc:
-            last_exc: Exception = exc
-            prev_name = self._primary_name
-            for fb_name, fb_engine in self._extra_fallbacks:
-                if fb_engine.is_closed:
-                    continue
+        candidates = self._ordered_candidates()
+        if not candidates:
+            raise ServiceUnavailableError(
+                message="AI analysis client is closed and unavailable.",
+            )
+        last_exc: Exception | None = None
+        for idx, (provider_name, engine) in enumerate(candidates):
+            if idx > 0 and last_exc is not None:
                 logger.warning(
                     "AI provider unavailable (%s); failing over: primary=%s fallback=%s op=%s",
                     type(last_exc).__name__,
-                    prev_name,
-                    fb_name,
+                    candidates[idx - 1][0],
+                    provider_name,
                     operation,
                 )
-                try:
-                    fallback_method = getattr(fb_engine, fn_name)
-                    result = await fallback_method(*args, **kwargs)
-                    self._last_used_model = getattr(fb_engine, "model_name", fb_name)
-                    return result
-                except (RateLimitExceededError, ServiceUnavailableError, AIProviderTimeoutError) as next_exc:
-                    last_exc = next_exc
-                    prev_name = fb_name
-            raise last_exc
+            try:
+                method = getattr(engine, fn_name)
+                result = await method(*args, **kwargs)
+                self._cooldown_until.pop(provider_name, None)
+                self._last_used_model = getattr(engine, "model_name", provider_name)
+                return result
+            except (RateLimitExceededError, ServiceUnavailableError, AIProviderTimeoutError) as exc:
+                self._record_provider_failure(provider_name, exc)
+                last_exc = exc
+        assert last_exc is not None
+        raise last_exc
 
     async def analyze_request(
         self,
