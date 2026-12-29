@@ -52,7 +52,7 @@ export function AppLayout({
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false)
 
   return (
-    <div className="flex min-h-screen w-full overflow-x-clip bg-cream text-ink">
+    <div className="flex min-h-screen w-full overflow-x-clip bg-cream paper-grain text-ink">
       <AppSidebar
         isMobileOpen={isMobileNavOpen}
         isCollapsed={isSidebarCollapsed}
@@ -85,7 +85,7 @@ export function AppLayout({
           onReturnToLanding={onReturnToLanding}
         />
 
-        <main className="min-w-0 flex-1 p-4 lg:p-8">
+        <main className="min-w-0 flex-1 px-3 pb-8 pt-4 sm:px-5 lg:px-8 lg:pt-5">
           <div className={cn('mx-auto w-full min-w-0', SECTION_MAX_WIDTH[activeSection])}>
             {children}
           </div>

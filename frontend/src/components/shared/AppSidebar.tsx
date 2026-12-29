@@ -101,7 +101,7 @@ function SidebarContent({
   }
 
   return (
-    <div className="flex h-full flex-col justify-between border-r border-sidebar-surface bg-sidebar text-sidebar-foreground">
+    <div className="flex h-full flex-col justify-between border-r border-white/[0.06] bg-sidebar text-sidebar-foreground">
       <div className="flex min-h-0 flex-1 flex-col gap-6 p-4">
         {/* Brand */}
         <div
@@ -117,7 +117,7 @@ function SidebarContent({
           >
             <BrandMark size="sm" />
             {!isCollapsed ? (
-              <span className="text-[18px] font-semibold tracking-[-0.2px] text-sidebar-foreground">
+              <span className="text-[17px] font-semibold tracking-[-0.025em] text-cream">
                 BriefReady
               </span>
             ) : null}
@@ -127,7 +127,7 @@ function SidebarContent({
               type="button"
               onClick={onCloseMobile}
               aria-label="Close navigation"
-              className="inline-flex size-8 items-center justify-center rounded-[6px] text-sidebar-muted transition-colors hover:bg-sidebar-surface hover:text-sidebar-foreground lg:hidden"
+              className="inline-flex size-8 items-center justify-center rounded-full text-sidebar-muted transition-colors hover:bg-white/[0.06] hover:text-cream lg:hidden"
             >
               <X className="size-4" aria-hidden="true" />
             </button>
@@ -154,15 +154,21 @@ function SidebarContent({
                 onClick={() => handleNavClick(item.id)}
                 aria-current={isActive ? 'page' : undefined}
                 className={cn(
-                  'flex items-center rounded-[8px] border text-left transition-colors duration-150',
+                  'relative flex items-center rounded-[12px] border text-left transition-colors duration-150',
                   isCollapsed
                     ? 'justify-center px-2 py-2.5'
                     : 'justify-between gap-2 px-3 py-2.5',
                   isActive
-                    ? 'border-champagne/40 bg-champagne/15 text-sidebar-foreground'
-                    : 'border-transparent text-sidebar-muted hover:bg-sidebar-surface hover:text-sidebar-foreground',
+                    ? 'border-champagne/35 bg-white/[0.08] text-cream shadow-[inset_0_1px_0_rgba(197,174,131,0.18)]'
+                    : 'border-transparent text-sidebar-muted hover:bg-white/[0.05] hover:text-cream',
                 )}
               >
+                {isActive ? (
+                  <span
+                    className="absolute top-1/2 left-1 h-4 w-[2px] -translate-y-1/2 rounded-full bg-champagne"
+                    aria-hidden="true"
+                  />
+                ) : null}
                 <span className="flex min-w-0 items-center gap-2.5">
                   <Icon
                     className={cn(
@@ -179,7 +185,7 @@ function SidebarContent({
                 </span>
 
                 {!isCollapsed && openClarifications !== null ? (
-                  <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-[6px] bg-champagne px-1.5 font-mono text-[12px] font-medium text-primary tabular-nums">
+                  <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-champagne px-1.5 font-mono text-[12px] font-medium text-ink tabular-nums">
                     {openClarifications}
                   </span>
                 ) : null}
@@ -190,7 +196,7 @@ function SidebarContent({
 
         {/* Saved Projects Section */}
         {!isCollapsed ? (
-          <div className="flex min-h-0 flex-1 flex-col gap-2.5 border-t border-sidebar-surface pt-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 border-t border-white/[0.06] pt-4">
             <div className="flex items-center justify-between px-1">
               <span className="text-[11px] font-medium tracking-[0.06em] text-sidebar-muted uppercase">
                 Projects
@@ -203,7 +209,7 @@ function SidebarContent({
                     onCloseMobile?.()
                   }}
                   aria-label="New project"
-                  className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-sidebar-muted transition-colors hover:bg-sidebar-surface hover:text-sidebar-foreground"
+                  className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] px-2.5 py-1 text-[12px] font-medium text-sidebar-muted transition-colors hover:border-champagne/35 hover:bg-white/[0.06] hover:text-cream"
                 >
                   <Plus className="size-3.5" aria-hidden="true" />
                   <span>New</span>
@@ -220,10 +226,10 @@ function SidebarContent({
                   <li
                     key={project.id}
                     className={cn(
-                      'group flex items-center justify-between gap-1 rounded-[8px] border transition-colors',
+                      'group flex items-center justify-between gap-1 rounded-[12px] border transition-colors',
                       isSelected
-                        ? 'border-champagne/30 bg-sidebar-surface text-sidebar-foreground'
-                        : 'border-transparent text-sidebar-muted hover:bg-sidebar-surface hover:text-sidebar-foreground',
+                        ? 'border-champagne/30 bg-white/[0.07] text-cream'
+                        : 'border-transparent text-sidebar-muted hover:bg-white/[0.05] hover:text-cream',
                     )}
                   >
                     <button
@@ -256,7 +262,7 @@ function SidebarContent({
                             onDeleteProject(project.id)
                           }}
                           onMouseLeave={() => setConfirmDeleteId(null)}
-                          className="mr-1.5 shrink-0 rounded-[6px] bg-crimson px-2 py-0.5 text-[11px] font-medium text-ivory transition-colors hover:bg-crimson/90"
+                          className="mr-1.5 shrink-0 rounded-full bg-crimson px-2.5 py-0.5 text-[11px] font-medium text-ivory transition-colors hover:bg-crimson/90"
                         >
                           Confirm
                         </button>
@@ -265,7 +271,7 @@ function SidebarContent({
                           type="button"
                           aria-label={`Delete ${project.title}`}
                           onClick={() => setConfirmDeleteId(project.id)}
-                          className="mr-1.5 rounded-[6px] p-1 text-sidebar-muted opacity-0 transition-opacity group-hover:opacity-100 hover:bg-crimson/20 hover:text-ivory focus:opacity-100"
+                          className="mr-1.5 rounded-full p-1 text-sidebar-muted opacity-0 transition-opacity group-hover:opacity-100 hover:bg-crimson/20 hover:text-ivory focus:opacity-100"
                         >
                           <Trash2 className="size-3.5" aria-hidden="true" />
                         </button>
@@ -288,16 +294,16 @@ function SidebarContent({
       </div>
 
       {/* Bottom Account / Auth Card */}
-      <div className="border-t border-sidebar-surface p-4">
+      <div className="border-t border-white/[0.06] p-4">
         {status === 'authenticated' && user ? (
           <div
             className={cn(
-              'flex items-center rounded-[8px] border border-champagne/20 bg-sidebar-surface',
+              'flex items-center rounded-[14px] border border-white/[0.1] bg-white/[0.05] transition-colors hover:border-champagne/35',
               isCollapsed ? 'justify-center p-2' : 'justify-between gap-2 px-2.5 py-2',
             )}
           >
             <div className="flex min-w-0 items-center gap-2.5">
-              <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-champagne text-[12px] font-semibold text-primary">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-champagne text-[12px] font-semibold text-ink">
                 {getUserInitials(
                   user.email,
                   typeof user.user_metadata?.full_name === 'string'
@@ -307,7 +313,7 @@ function SidebarContent({
               </div>
               {!isCollapsed ? (
                 <div className="flex min-w-0 flex-col">
-                  <span className="truncate text-[13px] font-medium text-sidebar-foreground">
+                  <span className="truncate text-[13px] font-medium text-cream">
                     {typeof user.user_metadata?.full_name === 'string' &&
                     user.user_metadata.full_name.trim()
                       ? user.user_metadata.full_name
@@ -327,7 +333,7 @@ function SidebarContent({
                 }}
                 aria-label="Sign out"
                 title="Sign out"
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] text-sidebar-muted transition-colors hover:bg-sidebar hover:text-sidebar-foreground"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-sidebar-muted transition-colors hover:bg-white/[0.08] hover:text-cream"
               >
                 <LogOut className="size-3.5" aria-hidden="true" />
               </button>
@@ -341,7 +347,7 @@ function SidebarContent({
               onCloseMobile?.()
             }}
             className={cn(
-              'flex w-full items-center rounded-[8px] border border-champagne/20 bg-sidebar-surface text-left transition-colors hover:border-champagne/40',
+              'flex w-full items-center rounded-[14px] border border-white/[0.1] bg-white/[0.05] text-left transition-colors hover:border-champagne/35 hover:bg-white/[0.08]',
               isCollapsed ? 'justify-center p-2' : 'gap-2.5 px-2.5 py-2',
             )}
           >
@@ -350,7 +356,7 @@ function SidebarContent({
             </div>
             {!isCollapsed ? (
               <div className="flex min-w-0 flex-col">
-                <span className="truncate text-[13px] font-medium text-sidebar-foreground">
+                <span className="truncate text-[13px] font-medium text-cream">
                   Sign In
                 </span>
                 <span className="truncate text-[11px] text-sidebar-muted">
