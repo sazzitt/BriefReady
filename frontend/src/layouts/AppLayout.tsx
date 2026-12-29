@@ -20,6 +20,7 @@ interface AppLayoutProps {
   onNewProject: () => void
   onDeleteProject: (projectId: string) => void
   onClaimProject: () => void
+  onReturnToLanding?: () => void
 }
 
 const SECTION_MAX_WIDTH: Record<WorkspaceSectionId, string> = {
@@ -44,6 +45,7 @@ export function AppLayout({
   onNewProject,
   onDeleteProject,
   onClaimProject,
+  onReturnToLanding,
 }: AppLayoutProps) {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
@@ -80,6 +82,7 @@ export function AppLayout({
           isClaiming={isClaiming}
           onClaimProject={onClaimProject}
           onOpenAuthModal={() => setIsAuthModalOpen(true)}
+          onReturnToLanding={onReturnToLanding}
         />
 
         <main className="min-w-0 flex-1 p-4 lg:p-8">

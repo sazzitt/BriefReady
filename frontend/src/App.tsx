@@ -1,8 +1,13 @@
-import { Suspense, lazy, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Loader2 } from 'lucide-react'
 import { EmptyWorkspaceState } from '@/components/shared/EmptyWorkspaceState'
 import { JudgeDemoBanner } from '@/components/shared/JudgeDemoBanner'
 import { WorkspaceNotice } from '@/components/shared/WorkspaceNotice'
+import {
+  WorkspaceTransitionOverlay,
+  type WorkspaceTransitionOrigin,
+  type WorkspaceTransitionPhase,
+} from '@/components/shared/WorkspaceTransitionOverlay'
 import { RequestInputView } from '@/features/request-input/RequestInputView'
 import { useAuth } from '@/hooks/useAuth'
 import { useBriefVersionHistory } from '@/hooks/useBriefVersionHistory'
@@ -10,7 +15,13 @@ import { useProjectClientReview } from '@/hooks/useProjectClientReview'
 import { useProjectDocuments } from '@/hooks/useProjectDocuments'
 import { useProjectWorkspace } from '@/hooks/useProjectWorkspace'
 import { AppLayout } from '@/layouts/AppLayout'
+import { isWorkspacePathname, shouldShowLandingPage } from '@/lib/landing-helpers'
 
+const LandingPage = lazy(() =>
+  import('@/features/landing/LandingPage').then((mod) => ({
+    default: mod.LandingPage,
+  })),
+)
 const ResultsDashboardView = lazy(() =>
   import('@/features/results-dashboard/ResultsDashboardView').then((mod) => ({
     default: mod.ResultsDashboardView,
@@ -58,6 +69,17 @@ function SectionLoadingFallback({ label = 'Loading view...' }: { label?: string 
 
 export function App() {
   const { status: authStatus, isDemoSession, error: authError, clearError: clearAuthError } = useAuth()
+  const [hasEnteredWorkspace, setHasEnteredWorkspace] = useState(() =>
+    typeof window !== 'undefined' ? isWorkspacePathname(window.location.pathname) : false,
+  )
+  const [forceLandingView, setForceLandingView] = useState(false)
+  const [transitionPhase, setTransitionPhase] = useState<WorkspaceTransitionPhase>('idle')
+  const [transitionOrigin, setTransitionOrigin] = useState<WorkspaceTransitionOrigin>({
+    x: 0,
+    y: 0,
+    radius: 0,
+  })
+  const transitionTimersRef = useRef<number[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [openHistoryProjectId, setOpenHistoryProjectId] = useState<string | null>(null)
   const {
@@ -65,6 +87,7 @@ export function App() {
     activeWorkspace,
     activeSection,
     metrics,
+    hasStoredAnonToken,
     isLoadingWorkspace,
     isLoadingSample,
     workspaceRevision,
@@ -326,6 +349,99 @@ export function App() {
     }
   }
 
+  useEffect(() => {
+    return () => {
+      for (const timer of transitionTimersRef.current) {
+        window.clearTimeout(timer)
+      }
+      transitionTimersRef.current = []
+    }
+  }, [])
+
+  const enterWorkspaceWithReveal = useCallback(
+    (event?: MouseEvent<HTMLButtonElement>) => {
+      if (transitionPhase !== 'idle') {
+        return
+      }
+      if (
+        typeof window === 'undefined' ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ) {
+        setForceLandingView(false)
+        setHasEnteredWorkspace(true)
+        window.scrollTo({ top: 0, behavior: 'auto' })
+        return
+      }
+
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const rect = event?.currentTarget?.getBoundingClientRect()
+      const x = rect ? rect.left + rect.width / 2 : vw / 2
+      const y = rect ? rect.top + rect.height / 2 : vh / 2
+      const radius = Math.ceil(Math.hypot(Math.max(x, vw - x), Math.max(y, vh - y))) + 24
+
+      for (const timer of transitionTimersRef.current) {
+        window.clearTimeout(timer)
+      }
+      transitionTimersRef.current = []
+
+      setTransitionOrigin({ x, y, radius })
+      setTransitionPhase('expanding')
+
+      let innerFrameId = 0
+      const outerFrameId = window.requestAnimationFrame(() => {
+        innerFrameId = window.requestAnimationFrame(() => {
+          setTransitionPhase('holding')
+        })
+      })
+
+      transitionTimersRef.current.push(
+        window.setTimeout(() => {
+          setForceLandingView(false)
+          setHasEnteredWorkspace(true)
+          window.scrollTo({ top: 0, behavior: 'auto' })
+        }, 780),
+        window.setTimeout(() => {
+          setTransitionPhase('fading')
+        }, 980),
+        window.setTimeout(() => {
+          setTransitionPhase('idle')
+          window.cancelAnimationFrame(outerFrameId)
+          window.cancelAnimationFrame(innerFrameId)
+        }, 1380),
+      )
+    },
+    [transitionPhase],
+  )
+
+  const handleReturnToLanding = useCallback(() => {
+    setForceLandingView(true)
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' })
+    }
+  }, [])
+
+  const showLandingPage =
+    forceLandingView ||
+    (activeWorkspace === null &&
+      shouldShowLandingPage({
+        authStatus,
+        hasStoredAnonToken,
+        hasEnteredWorkspace,
+        pathname: typeof window !== 'undefined' ? window.location.pathname : undefined,
+      }))
+
+  if (showLandingPage) {
+    return (
+      <>
+        <Suspense fallback={<SectionLoadingFallback label="Loading BriefReady..." />}>
+          <LandingPage onEnterWorkspace={enterWorkspaceWithReveal} />
+        </Suspense>
+        <WorkspaceTransitionOverlay phase={transitionPhase} origin={transitionOrigin} />
+      </>
+    )
+  }
+
   return (
     <>
       <AppLayout
@@ -347,6 +463,7 @@ export function App() {
         onClaimProject={() => {
           void claimCurrentAnonymousProject()
         }}
+        onReturnToLanding={handleReturnToLanding}
       >
         <div className="min-w-0 space-y-5">
           {authStatus === 'authenticated' && (isDemoSession || activeSection === 'request-input') ? (
@@ -474,6 +591,7 @@ export function App() {
           />
         </Suspense>
       ) : null}
+      <WorkspaceTransitionOverlay phase={transitionPhase} origin={transitionOrigin} />
     </>
   )
 }

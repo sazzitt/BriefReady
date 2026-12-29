@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   BookmarkCheck,
+  Home,
   Loader2,
   LogIn,
   LogOut,
@@ -26,6 +27,7 @@ interface AppHeaderProps {
   isClaiming?: boolean
   onClaimProject?: () => void
   onOpenAuthModal: () => void
+  onReturnToLanding?: () => void
 }
 
 const SECTION_TITLES: Record<WorkspaceSectionId, string> = {
@@ -48,6 +50,7 @@ export function AppHeader({
   isClaiming = false,
   onClaimProject,
   onOpenAuthModal,
+  onReturnToLanding,
 }: AppHeaderProps) {
   const {
     status,
@@ -89,6 +92,19 @@ export function AppHeader({
             <PanelLeftClose className="size-[18px]" aria-hidden="true" />
           )}
         </button>
+
+        {onReturnToLanding ? (
+          <button
+            type="button"
+            onClick={onReturnToLanding}
+            aria-label="Back to landing page"
+            title="Back to landing page"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-outline bg-ivory px-2 text-[12px] font-medium text-ink-muted transition-colors hover:border-champagne hover:bg-champagne-soft hover:text-ink sm:px-2.5"
+          >
+            <Home className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden xl:inline">Home</span>
+          </button>
+        ) : null}
 
         <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2">
           <span className="hidden text-[13px] font-medium text-ink-muted sm:inline">
