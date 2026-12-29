@@ -25,7 +25,14 @@ import {
 } from 'lucide-react'
 import { AuthModal } from '@/components/shared/AuthModal'
 import { BrandMark } from '@/components/shared/BrandMark'
+import { AnimatedAnchorPillars } from '@/features/landing/AnimatedAnchorPillars'
+import { HeroPreviewFrame } from '@/features/landing/HeroPreviewFrame'
 import { useAuth } from '@/hooks/useAuth'
+import {
+  InteractiveAlignShowcase,
+  InteractiveAnalyzeShowcase,
+  InteractiveStructureGrid,
+} from '@/features/landing/InteractiveLandingSections'
 import { cn } from '@/lib/utils'
 
 interface LandingPageProps {
@@ -40,7 +47,6 @@ interface MegaMenuCard {
   title: string
   description: string
   href: string
-  toneClass: string
 }
 
 interface MegaMenuQuickLink {
@@ -69,28 +75,24 @@ const NAV_MENUS: NavMenuConfig[] = [
         title: 'PDF & DOCX Intake',
         description: 'Up to 10 MB and 200 searchable pages per file.',
         href: '#analyze',
-        toneClass: 'bg-[#F0F4EB]/75 hover:bg-[#F0F4EB]',
       },
       {
         icon: FileSearch,
         title: 'Verbatim Grounding',
         description: '4–12 word quotes pinned to exact PDF page numbers.',
         href: '#analyze',
-        toneClass: 'bg-[#FBF6EA]/80 hover:bg-[#FBF6EA]',
       },
       {
         icon: Layers,
         title: 'Conflict Alerts',
         description: 'Surfaces clashes between typed input and attachments.',
         href: '#analyze',
-        toneClass: 'bg-ivory/80 hover:bg-ivory',
       },
       {
         icon: ScanText,
         title: 'Honest OCR Flag',
         description: 'Marks scanned image-only PDFs as OCR_REQUIRED.',
         href: '#analyze',
-        toneClass: 'bg-ivory/80 hover:bg-ivory',
       },
     ],
     quickLinks: [
@@ -110,28 +112,24 @@ const NAV_MENUS: NavMenuConfig[] = [
         title: 'Clarifications',
         description: 'Prioritized questions tied directly to unclear items.',
         href: '#structure',
-        toneClass: 'bg-[#FBF6EA]/80 hover:bg-[#FBF6EA]',
       },
       {
         icon: FileCheck2,
         title: 'Project Brief',
         description: 'Editable brief with strict confirmed scope boundaries.',
         href: '#structure',
-        toneClass: 'bg-ivory/80 hover:bg-ivory',
       },
       {
         icon: CheckCircle2,
         title: 'Deliverables',
         description: 'Actionable checklist mapped to confirmed requirements.',
         href: '#structure',
-        toneClass: 'bg-[#F0F4EB]/75 hover:bg-[#F0F4EB]',
       },
       {
         icon: GitCompareArrows,
         title: 'Version Diff',
         description: 'SHA-256 snapshots with non-destructive restore.',
         href: '#structure',
-        toneClass: 'bg-ivory/80 hover:bg-ivory',
       },
     ],
     quickLinks: [
@@ -151,28 +149,24 @@ const NAV_MENUS: NavMenuConfig[] = [
         title: 'Expiring Share Links',
         description: 'Memory-only /review#token links with zero login.',
         href: '#align',
-        toneClass: 'bg-[#F0F4EB]/75 hover:bg-[#F0F4EB]',
       },
       {
         icon: MessageSquareText,
         title: 'Comment Threads',
         description: 'Two-way client and owner replies in full context.',
         href: '#align',
-        toneClass: 'bg-[#FBF6EA]/80 hover:bg-[#FBF6EA]',
       },
       {
         icon: HelpCircle,
         title: 'Clarification Requests',
         description: 'Clients can raise new scoping questions directly.',
         href: '#align',
-        toneClass: 'bg-ivory/80 hover:bg-ivory',
       },
       {
         icon: CheckCircle2,
         title: 'Recorded Sign-Off',
         description: 'Approved or Changes Requested trail per link.',
         href: '#align',
-        toneClass: 'bg-[#F8EFEA]/80 hover:bg-[#F8EFEA]',
       },
     ],
     quickLinks: [
@@ -192,28 +186,24 @@ const NAV_MENUS: NavMenuConfig[] = [
         title: 'PostgreSQL RLS',
         description: 'Strategy B NOBYPASSRLS role with local GUCs.',
         href: '#security',
-        toneClass: 'bg-ivory/80 hover:bg-ivory',
       },
       {
         icon: Lock,
         title: 'SHA-256 Tokens',
         description: 'Claim and review tokens hashed strictly server-side.',
         href: '#security',
-        toneClass: 'bg-[#FBF6EA]/80 hover:bg-[#FBF6EA]',
       },
       {
         icon: FileText,
         title: 'Private Storage',
         description: 'Non-public briefready-documents bucket access.',
         href: '#security',
-        toneClass: 'bg-[#F0F4EB]/75 hover:bg-[#F0F4EB]',
       },
       {
         icon: AlertCircle,
         title: 'Prompt Isolation',
         description: 'Untrusted document tags prevent directive injection.',
         href: '#security',
-        toneClass: 'bg-[#F8EFEA]/80 hover:bg-[#F8EFEA]',
       },
     ],
     quickLinks: [
@@ -227,13 +217,68 @@ const NAV_MENUS: NavMenuConfig[] = [
 
 const NAV_LINKS = NAV_MENUS.map(({ label, href }) => ({ label, href }))
 
-const ANCHOR_PILLARS = [
-  { icon: Upload, label: 'Documents' },
-  { icon: FileSearch, label: 'Requirements' },
-  { icon: FileCheck2, label: 'Project Briefs' },
-  { icon: History, label: 'Version History' },
-  { icon: MessageSquareText, label: 'Client Sign-Off' },
-] as const
+interface HeroChapter {
+  id: NavMenuId
+  index: string
+  label: string
+  startSec: number
+  endSec: number
+  tone: 'light' | 'dark'
+  accentWord: string
+  subtitle: string
+  scrimClass: string
+}
+
+const HERO_CHAPTERS: HeroChapter[] = [
+  {
+    id: 'analyze',
+    index: '01',
+    label: 'Analyze',
+    startSec: 0,
+    endSec: 4,
+    tone: 'light',
+    accentWord: 'clear',
+    subtitle:
+      'Drop client emails, PDFs, and DOCX attachments together — BriefReady reads every page verbatim.',
+    scrimClass: 'bg-gradient-to-b from-[#F5EFE2]/76 via-[#F5EFE2]/44 to-[#F3EFE5]/88',
+  },
+  {
+    id: 'structure',
+    index: '02',
+    label: 'Structure',
+    startSec: 4,
+    endSec: 8,
+    tone: 'light',
+    accentWord: 'cited',
+    subtitle:
+      'Confirmed requirements stay pinned to exact PDF pages, while AI gaps are labeled cleanly apart.',
+    scrimClass: 'bg-gradient-to-b from-[#E6EBE0]/78 via-[#E6EBE0]/46 to-[#F3EFE5]/90',
+  },
+  {
+    id: 'align',
+    index: '03',
+    label: 'Align',
+    startSec: 8,
+    endSec: 12,
+    tone: 'light',
+    accentWord: 'calm',
+    subtitle:
+      'Share expiring /review links where clients ask questions, reply in threads, and approve without logging in.',
+    scrimClass: 'bg-gradient-to-b from-[#F1E8D7]/78 via-[#EFE6D5]/44 to-[#F3EFE5]/90',
+  },
+  {
+    id: 'security',
+    index: '04',
+    label: 'Security',
+    startSec: 12,
+    endSec: 16,
+    tone: 'dark',
+    accentWord: 'private',
+    subtitle:
+      'PostgreSQL RLS, SHA-256 token hashing, private storage, and untrusted document boundaries from day one.',
+    scrimClass: 'bg-gradient-to-b from-[#171717]/74 via-[#171717]/48 to-[#171717]/88',
+  },
+]
 
 const WORKSPACE_SHEETS = [
   {
@@ -608,6 +653,9 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
   const [navHeightPx, setNavHeightPx] = useState<number>(56)
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
+  const [heroTime, setHeroTime] = useState(0)
+  const [scrollProgress, setScrollProgress] = useState(0)
+  const heroVideoRef = useRef<HTMLVideoElement | null>(null)
   const navShellRef = useRef<HTMLDivElement | null>(null)
   const headerBarRef = useRef<HTMLElement | null>(null)
   const panelContentRef = useRef<HTMLDivElement | null>(null)
@@ -622,6 +670,15 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
   const renderedMenu = renderedMenuId
     ? NAV_MENUS.find((item) => item.id === renderedMenuId) ?? null
     : null
+
+  const activeChapterIdx = Math.max(
+    0,
+    HERO_CHAPTERS.findIndex((c) => heroTime >= c.startSec && heroTime < c.endSec),
+  )
+  const activeChapter = HERO_CHAPTERS[activeChapterIdx] ?? HERO_CHAPTERS[0]
+  const isOverHero = scrollProgress < 0.72
+  const isDarkNav = (isOverHero && activeChapter.tone === 'dark') || Boolean(activeMenu)
+  const isDarkHeroStage = activeChapter.tone === 'dark'
 
   function clearMenuTimers() {
     if (closeMenuTimerRef.current !== null) {
@@ -741,9 +798,66 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
     }
     window.addEventListener('keydown', handleKeyDown)
     document.addEventListener('mousedown', handlePointerDown)
+
+    let scrollRaf: number | null = null
+    const updateScroll = () => {
+      scrollRaf = null
+      const vh = Math.max(1, window.innerHeight)
+      const ratio = Math.min(1, Math.max(0, window.scrollY / vh))
+      setScrollProgress(ratio)
+    }
+    const handleScroll = () => {
+      if (scrollRaf === null) {
+        scrollRaf = window.requestAnimationFrame(updateScroll)
+      }
+    }
+    window.addEventListener('scroll', handleScroll, { passive: true })
+    updateScroll()
+
+    const revealNodes = Array.from(document.querySelectorAll<HTMLElement>('.br-reveal'))
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    const heroVideo = heroVideoRef.current
+    if (heroVideo && prefersReduced) {
+      heroVideo.pause()
+    } else if (heroVideo) {
+      void heroVideo.play().catch(() => {
+        // Ignore autoplay rejection; poster remains visible.
+      })
+    }
+
+    let observer: IntersectionObserver | null = null
+    if (prefersReduced || typeof IntersectionObserver === 'undefined') {
+      for (const node of revealNodes) {
+        node.setAttribute('data-visible', 'true')
+      }
+    } else {
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              entry.target.setAttribute('data-visible', 'true')
+              observer?.unobserve(entry.target)
+            }
+          }
+        },
+        { threshold: 0.12, rootMargin: '0px 0px -40px 0px' },
+      )
+      for (const node of revealNodes) {
+        observer.observe(node)
+      }
+    }
+
     return () => {
       window.removeEventListener('keydown', handleKeyDown)
       document.removeEventListener('mousedown', handlePointerDown)
+      window.removeEventListener('scroll', handleScroll)
+      if (scrollRaf !== null) {
+        window.cancelAnimationFrame(scrollRaf)
+      }
+      observer?.disconnect()
       clearMenuTimers()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -765,6 +879,7 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
         <div
           ref={navShellRef}
           data-open={activeMenu ? 'true' : 'false'}
+          data-tone={isDarkNav ? 'dark' : 'light'}
           style={{ '--br-nav-h': `${navHeightPx}px` } as CSSProperties}
           onMouseLeave={scheduleCloseNavMenu}
           onMouseEnter={() => {
@@ -785,7 +900,12 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
               className="flex shrink-0 items-center gap-2.5"
             >
               <BrandMark size="sm" />
-              <span className="text-[15px] font-semibold tracking-[-0.025em] text-ink">
+              <span
+                className={cn(
+                  'text-[15px] font-semibold tracking-[-0.025em] transition-colors duration-500',
+                  isDarkNav ? 'text-cream' : 'text-ink',
+                )}
+              >
                 BriefReady
               </span>
             </a>
@@ -793,6 +913,7 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
             <nav className="hidden items-center gap-6 md:flex" aria-label="Primary navigation">
               {NAV_MENUS.map((menu) => {
                 const isOpen = openMenuId === menu.id
+                const isVideoSyncedActive = isOverHero && !activeMenu && activeChapter.id === menu.id
                 return (
                   <button
                     key={menu.id}
@@ -808,15 +929,29 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                       }
                     }}
                     className={cn(
-                      'py-1 text-[13px] font-medium transition-colors duration-200',
-                      activeMenu
-                        ? isOpen
-                          ? 'text-ink'
-                          : 'text-ink-muted/60 hover:text-ink'
-                        : 'text-ink-muted hover:text-ink',
+                      'relative py-1 text-[13px] font-medium transition-colors duration-500',
+                      isDarkNav
+                        ? isVideoSyncedActive || isOpen
+                          ? 'text-cream'
+                          : 'text-cream/65 hover:text-cream'
+                        : activeMenu
+                          ? isOpen
+                            ? 'text-ink'
+                            : 'text-ink-muted/60 hover:text-ink'
+                          : isVideoSyncedActive
+                            ? 'text-ink'
+                            : 'text-ink-muted hover:text-ink',
                     )}
                   >
                     {menu.label}
+                    <span
+                      className={cn(
+                        'pointer-events-none absolute inset-x-0 -bottom-0.5 h-[1.5px] origin-center rounded-full transition-all duration-500',
+                        isDarkNav ? 'bg-champagne' : 'bg-ink',
+                        isVideoSyncedActive ? 'scale-x-100 opacity-90' : 'scale-x-0 opacity-0',
+                      )}
+                      aria-hidden="true"
+                    />
                   </button>
                 )
               })}
@@ -832,7 +967,12 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                     clearError()
                     setIsAuthModalOpen(true)
                   }}
-                  className="px-2 py-1 text-[13px] font-medium text-ink transition-colors hover:text-terracotta"
+                  className={cn(
+                    'px-2 py-1 text-[13px] font-medium transition-colors duration-500',
+                    isDarkNav
+                      ? 'text-cream/90 hover:text-champagne'
+                      : 'text-ink hover:text-terracotta',
+                  )}
                 >
                   Log in
                 </button>
@@ -843,7 +983,12 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                   closeNavMenuNow()
                   onEnterWorkspace(e)
                 }}
-                className="rounded-full bg-primary px-4 py-2 text-[13px] font-medium text-ivory shadow-[0_2px_10px_rgba(23,23,23,0.16)] transition-colors hover:bg-sidebar-surface"
+                className={cn(
+                  'rounded-full px-4 py-2 text-[13px] font-medium shadow-[0_2px_10px_rgba(23,23,23,0.16)] transition-all duration-500',
+                  isDarkNav
+                    ? 'bg-champagne text-ink hover:bg-ivory'
+                    : 'bg-primary text-ivory hover:bg-sidebar-surface',
+                )}
               >
                 Try BriefReady Free
               </button>
@@ -854,7 +999,12 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
               onClick={() => setIsMobileMenuOpen((prev) => !prev)}
               aria-label={isMobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={isMobileMenuOpen}
-              className="inline-flex size-9 items-center justify-center rounded-full border border-outline bg-ivory text-ink md:hidden"
+              className={cn(
+                'inline-flex size-9 items-center justify-center rounded-full border transition-colors duration-500 md:hidden',
+                isDarkNav
+                  ? 'border-champagne/40 bg-sidebar/70 text-cream'
+                  : 'border-outline bg-ivory text-ink',
+              )}
             >
               {isMobileMenuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
             </button>
@@ -866,11 +1016,11 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
               key={renderedMenu.id}
               aria-hidden={!panelVisible}
               className={cn(
-                'br-mega-content relative z-10 hidden border-t border-white/45 p-5 pt-4 md:grid md:grid-cols-12 md:gap-3.5',
+                'br-mega-content relative z-10 hidden border-t border-white/10 p-5 pt-4 md:grid md:grid-cols-12 md:gap-3.5',
                 panelVisible ? 'opacity-100' : 'pointer-events-none opacity-0',
               )}
             >
-              {/* Left 2 columns: 4 Craft-style rich rounded preview cards */}
+              {/* Left 2 columns: 4 smoked-glass preview cards */}
               <div className="grid grid-cols-2 gap-3.5 md:col-span-8">
                 {renderedMenu.cards.map((card) => {
                   const Icon = card.icon
@@ -879,18 +1029,15 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                       key={card.title}
                       href={card.href}
                       onClick={closeNavMenuNow}
-                      className={cn(
-                        'br-mega-card-hover group flex min-h-[104px] flex-col justify-between rounded-[16px] border border-white/70 p-4 shadow-[0_2px_12px_rgba(23,23,23,0.04)] hover:border-champagne/65 hover:shadow-[0_6px_18px_rgba(23,23,23,0.07)]',
-                        card.toneClass,
-                      )}
+                      className="br-mega-card-hover group flex min-h-[104px] flex-col justify-between rounded-[16px] border border-white/10 bg-white/[0.06] p-4 shadow-[0_4px_18px_rgba(0,0,0,0.18)] hover:border-champagne/45 hover:bg-white/[0.11]"
                     >
                       <div className="flex items-center gap-2.5">
-                        <Icon className="size-[18px] shrink-0 text-ink" aria-hidden="true" />
-                        <span className="text-[15px] font-semibold tracking-[-0.015em] text-ink">
+                        <Icon className="size-[18px] shrink-0 text-champagne" aria-hidden="true" />
+                        <span className="text-[15px] font-semibold tracking-[-0.015em] text-cream">
                           {card.title}
                         </span>
                       </div>
-                      <p className="mt-3 text-[12.5px] leading-snug text-ink-muted">
+                      <p className="mt-3 text-[12.5px] leading-snug text-cream/70">
                         {card.description}
                       </p>
                     </a>
@@ -898,12 +1045,12 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                 })}
               </div>
 
-              {/* Right column: stacked ivory action rows */}
+              {/* Right column: stacked smoked-glass action rows */}
               <div className="flex flex-col justify-between gap-2.5 md:col-span-4">
                 {renderedMenu.quickLinks.map((item) => {
                   const Icon = item.icon
                   const rowClass =
-                    'br-mega-card-hover flex w-full items-center justify-between gap-2.5 rounded-[14px] border border-white/75 bg-ivory/85 px-4 py-2.5 text-left text-[13.5px] font-medium text-ink shadow-[0_2px_10px_rgba(23,23,23,0.03)] hover:border-champagne/65 hover:bg-ivory'
+                    'br-mega-card-hover flex w-full items-center justify-between gap-2.5 rounded-[14px] border border-white/10 bg-white/[0.05] px-4 py-2.5 text-left text-[13.5px] font-medium text-cream shadow-[0_2px_12px_rgba(0,0,0,0.16)] hover:border-champagne/45 hover:bg-white/[0.10]'
 
                   if (item.action === 'workspace') {
                     return (
@@ -917,7 +1064,7 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                         className={rowClass}
                       >
                         <span className="inline-flex items-center gap-2.5">
-                          <Icon className="size-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                          <Icon className="size-4 shrink-0 text-cream/75" aria-hidden="true" />
                           <span>{item.label}</span>
                         </span>
                       </button>
@@ -936,7 +1083,7 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                         className={cn(rowClass, 'disabled:opacity-50')}
                       >
                         <span className="inline-flex items-center gap-2.5">
-                          <Icon className="size-4 shrink-0 text-terracotta" aria-hidden="true" />
+                          <Icon className="size-4 shrink-0 text-champagne" aria-hidden="true" />
                           <span>{item.label}</span>
                         </span>
                       </button>
@@ -953,10 +1100,10 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                         className={rowClass}
                       >
                         <span className="inline-flex items-center gap-2.5">
-                          <Icon className="size-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                          <Icon className="size-4 shrink-0 text-cream/75" aria-hidden="true" />
                           <span>{item.label}</span>
                         </span>
-                        <ArrowUpRight className="size-3.5 text-ink-muted" aria-hidden="true" />
+                        <ArrowUpRight className="size-3.5 text-cream/60" aria-hidden="true" />
                       </a>
                     )
                   }
@@ -968,7 +1115,7 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                       className={rowClass}
                     >
                       <span className="inline-flex items-center gap-2.5">
-                        <Icon className="size-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                        <Icon className="size-4 shrink-0 text-cream/75" aria-hidden="true" />
                         <span>{item.label}</span>
                       </span>
                     </a>
@@ -980,20 +1127,20 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
         </div>
 
         {isMobileMenuOpen ? (
-          <div className="pointer-events-auto mx-auto mt-2 max-w-5xl rounded-[20px] border border-white/45 bg-ivory/85 p-4 shadow-[0_12px_36px_rgba(23,23,23,0.12)] backdrop-blur-xl md:hidden">
+          <div className="pointer-events-auto mx-auto mt-2 max-w-5xl rounded-[20px] border border-champagne/25 bg-[#121211]/82 p-4 shadow-[0_12px_36px_rgba(0,0,0,0.28)] backdrop-blur-xl md:hidden">
             <nav className="flex flex-col gap-1" aria-label="Mobile navigation">
               {NAV_LINKS.map((link) => (
                 <a
                   key={link.href}
                   href={link.href}
                   onClick={() => setIsMobileMenuOpen(false)}
-                  className="rounded-[10px] px-3 py-2 text-[14px] font-medium text-ink-muted hover:bg-cream-low hover:text-ink"
+                  className="rounded-[10px] px-3 py-2 text-[14px] font-medium text-cream/85 hover:bg-white/10 hover:text-cream"
                 >
                   {link.label}
                 </a>
               ))}
             </nav>
-            <div className="mt-3 flex flex-col gap-2 border-t border-outline-soft pt-3">
+            <div className="mt-3 flex flex-col gap-2 border-t border-white/10 pt-3">
               {isConfigured ? (
                 <button
                   type="button"
@@ -1003,7 +1150,7 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                     clearError()
                     setIsAuthModalOpen(true)
                   }}
-                  className="w-full rounded-full border border-outline bg-ivory-high px-4 py-2.5 text-[13px] font-medium text-ink"
+                  className="w-full rounded-full border border-white/20 bg-white/10 px-4 py-2.5 text-[13px] font-medium text-cream"
                 >
                   Log in
                 </button>
@@ -1014,7 +1161,7 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                   setIsMobileMenuOpen(false)
                   onEnterWorkspace(e)
                 }}
-                className="w-full rounded-full bg-primary px-4 py-2.5 text-[13px] font-medium text-ivory"
+                className="w-full rounded-full bg-champagne px-4 py-2.5 text-[13px] font-medium text-ink"
               >
                 Try BriefReady Free
               </button>
@@ -1023,34 +1170,70 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
         ) : null}
       </div>
 
-      <main className="px-3 pb-6 pt-3 sm:px-5 sm:pt-4">
-        {/* 1. Inset Rounded Tactile Hero Sheet */}
-        <section className="paper-grid relative mx-auto max-w-[1360px] overflow-hidden rounded-[28px] border border-outline bg-gradient-to-b from-[#EDE6D6] via-[#F5EFE2] to-[#E6DCC7] px-5 pt-24 text-center shadow-[0_12px_40px_rgba(23,23,23,0.06)] sm:px-10 sm:pt-28">
-          {/* Subtle decorative paper cutouts matching Craft stationery feel */}
-          <div
-            className="pointer-events-none absolute -left-12 top-16 hidden h-44 w-44 rotate-[-8deg] rounded-[22px] border border-champagne/40 bg-ivory/65 shadow-sm lg:block"
-            aria-hidden="true"
+      <main>
+        {/* 1. Full-Screen Dynamic Video Hero Stage Synced Live with Navbar & Theme */}
+        <section className="relative flex min-h-[100svh] w-full flex-col justify-center overflow-hidden bg-sidebar px-5 pb-28 pt-28 text-center sm:px-10 sm:pb-36 sm:pt-32">
+          {/* Full-bleed H.264 looping editorial video with gentle scroll parallax */}
+          <video
+            ref={heroVideoRef}
+            src="/landing/briefready-reel.mp4"
+            poster="/landing/editorial-desk.jpg"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="auto"
+            onTimeUpdate={(e) => setHeroTime(e.currentTarget.currentTime)}
+            style={{
+              transform: `translate3d(0, ${Math.round(scrollProgress * 64)}px, 0) scale(${(1 + scrollProgress * 0.06).toFixed(3)})`,
+            }}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover will-change-transform"
           />
+
+          {/* Chapter-synced adaptive atmospheric scrim */}
           <div
-            className="pointer-events-none absolute -right-10 top-12 hidden h-52 w-40 rotate-[7deg] rounded-[22px] border border-olive/25 bg-[#E6EBE0]/80 shadow-sm lg:block"
+            className={cn(
+              'pointer-events-none absolute inset-0 transition-all duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              activeChapter.scrimClass,
+            )}
             aria-hidden="true"
           />
 
-          <div className="relative z-10 mx-auto max-w-3xl">
-            <h1 className="font-editorial text-balance text-[42px] font-medium leading-[1.06] tracking-[-0.025em] text-ink sm:text-[56px] lg:text-[64px]">
-              Your space for clear briefs, <em className="italic font-normal">cited</em> specs, and
-              calm <span className="whitespace-nowrap">sign-off</span>
+          {/* Centered Hero Typography & CTAs morphing seamlessly between Light & Obsidian frames */}
+          <div className="relative z-10 mx-auto my-auto max-w-4xl py-8">
+            <h1
+              className={cn(
+                'font-editorial text-balance text-[44px] font-medium leading-[1.04] tracking-[-0.025em] transition-colors duration-700 sm:text-[62px] lg:text-[74px]',
+                isDarkHeroStage ? 'text-cream' : 'text-ink',
+              )}
+            >
+              Your space for{' '}
+              <em
+                key={activeChapter.accentWord}
+                className={cn(
+                  'br-fade-in inline-block font-normal italic transition-colors duration-700',
+                  isDarkHeroStage ? 'text-champagne' : 'text-terracotta',
+                )}
+              >
+                {activeChapter.accentWord}
+              </em>{' '}
+              briefs, cited specs, and calm <span className="whitespace-nowrap">sign-off</span>
             </h1>
 
-            <p className="mx-auto mt-5 max-w-xl text-[15px] leading-[1.6] text-ink-muted sm:text-[17px]">
-              Turn scattered client requests and PDF/DOCX attachments into verified requirements,
-              versioned project briefs, and accountless approvals.
+            <p
+              key={`sub-${activeChapter.id}`}
+              className={cn(
+                'br-fade-in mx-auto mt-5 max-w-2xl text-[15.5px] leading-[1.6] transition-colors duration-700 sm:text-[18px]',
+                isDarkHeroStage ? 'text-cream/80' : 'text-ink/78',
+              )}
+            >
+              {activeChapter.subtitle}
             </p>
 
             {displayError ? (
               <div
                 role="alert"
-                className="mx-auto mt-5 flex max-w-lg items-start gap-2.5 rounded-[12px] border border-crimson/30 bg-crimson-bg px-4 py-2.5 text-left text-[13px] text-crimson-fg"
+                className="mx-auto mt-5 flex max-w-lg items-start gap-2.5 rounded-[12px] border border-crimson/30 bg-crimson-bg px-4 py-2.5 text-left text-[13px] text-crimson-fg shadow-md"
               >
                 <AlertCircle className="mt-0.5 size-4 shrink-0 text-crimson" aria-hidden="true" />
                 <span className="flex-1">{displayError}</span>
@@ -1068,11 +1251,16 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
               </div>
             ) : null}
 
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={onEnterWorkspace}
-                className="rounded-full border border-ivory bg-ivory/95 px-6 py-3 text-[14px] font-semibold text-ink shadow-[0_6px_22px_rgba(23,23,23,0.1)] transition-all hover:-translate-y-0.5 hover:bg-ivory"
+                className={cn(
+                  'rounded-full border px-6 py-3 text-[14px] font-semibold shadow-[0_8px_28px_rgba(23,23,23,0.14)] backdrop-blur-md transition-all duration-500 hover:-translate-y-0.5',
+                  isDarkHeroStage
+                    ? 'border-champagne/60 bg-champagne text-ink hover:bg-ivory'
+                    : 'border-ivory bg-ivory/95 text-ink hover:bg-ivory',
+                )}
               >
                 Try BriefReady Free
               </button>
@@ -1083,7 +1271,12 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
                   onClick={() => {
                     void handleJudgeDemoClick()
                   }}
-                  className="inline-flex items-center gap-2 rounded-full border border-ink/15 bg-primary px-5 py-3 text-[14px] font-medium text-ivory shadow-[0_6px_20px_rgba(23,23,23,0.16)] transition-all hover:-translate-y-0.5 hover:bg-sidebar-surface disabled:opacity-60"
+                  className={cn(
+                    'inline-flex items-center gap-2 rounded-full border px-5 py-3 text-[14px] font-medium shadow-[0_8px_24px_rgba(23,23,23,0.2)] transition-all duration-500 hover:-translate-y-0.5 disabled:opacity-60',
+                    isDarkHeroStage
+                      ? 'border-white/25 bg-white/12 text-cream backdrop-blur-md hover:bg-white/20'
+                      : 'border-ink/15 bg-primary text-ivory hover:bg-sidebar-surface',
+                  )}
                 >
                   {isSigningInAsJudge ? (
                     <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />
@@ -1097,87 +1290,34 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
               ) : null}
             </div>
           </div>
-
-          <div className="relative z-10 mt-12 sm:mt-16">
-            <HeroAppWindow />
-          </div>
         </section>
 
+        {/* Rising Interactive Workspace Sheet Overlapping Bottom Edge of Full-Screen Hero */}
+        <div id="workspace-preview" className="relative z-20 -mt-20 px-3 sm:-mt-28 sm:px-5">
+          <HeroPreviewFrame>
+            <HeroAppWindow />
+          </HeroPreviewFrame>
+        </div>
+
+        {/* Remaining Editorial Sections Wrapper */}
+        <div className="px-3 pb-6 sm:px-5">
+
         {/* 2. Calm Editorial Value Anchor Band */}
-        <section className="mx-auto max-w-4xl px-4 py-20 text-center sm:py-24">
+        <section className="br-reveal mx-auto max-w-4xl px-4 py-16 text-center sm:py-20">
           <h2 className="font-editorial text-[34px] font-medium leading-[1.15] tracking-[-0.02em] text-ink sm:text-[46px]">
             BriefReady isn&rsquo;t just a prompt box, it&rsquo;s for{' '}
             <em className="italic font-normal text-terracotta">your</em> client projects.
           </h2>
-          <div className="mt-12 flex flex-wrap items-center justify-center gap-x-10 gap-y-6 sm:gap-x-14">
-            {ANCHOR_PILLARS.map((item) => {
-              const Icon = item.icon
-              return (
-                <div key={item.label} className="flex flex-col items-center gap-2.5 text-ink">
-                  <Icon className="size-6 stroke-[1.5]" aria-hidden="true" />
-                  <span className="text-[12.5px] font-medium text-ink-muted">{item.label}</span>
-                </div>
-              )
-            })}
-          </div>
+          <AnimatedAnchorPillars />
         </section>
 
-        {/* 3. "ANALYZE" Inset Soft Sage-Olive Showcase Sheet (Overlapping Paper Sheets) */}
+        {/* 3. "ANALYZE" Inset Soft Sage-Olive Showcase Sheet (Interactive Paper Sheets + Editorial Photo) */}
         <section
           id="analyze"
-          className="paper-grain mx-auto max-w-[1360px] overflow-hidden rounded-[28px] border border-[#CFD6C6] bg-[#E6EBE0] px-6 py-12 shadow-[0_8px_32px_rgba(23,23,23,0.04)] sm:px-12 sm:py-16"
+          className="br-reveal paper-grain mx-auto max-w-[1360px] overflow-hidden rounded-[28px] border border-[#CFD6C6] bg-[#E6EBE0] px-6 py-12 shadow-[0_8px_32px_rgba(23,23,23,0.04)] sm:px-12 sm:py-16"
         >
           <div className="grid items-center gap-12 lg:grid-cols-12">
-            {/* Layered Document Sheets */}
-            <div className="relative flex min-h-[340px] items-center justify-center lg:col-span-7">
-              {/* Back Sheet: PDF excerpt */}
-              <div className="w-[82%] max-w-[420px] -translate-x-5 -translate-y-4 rotate-[-3deg] rounded-[18px] border border-outline bg-ivory p-5 shadow-[0_14px_34px_rgba(23,23,23,0.1)]">
-                <div className="flex items-center justify-between border-b border-outline-soft pb-2.5">
-                  <span className="font-mono text-[10.5px] font-medium text-ink-muted">
-                    ShopEase_Project_Requirements.pdf
-                  </span>
-                  <span className="font-mono text-[10px] text-ink-muted">Page 1</span>
-                </div>
-                <div className="mt-3 space-y-2.5 text-[12px] leading-relaxed text-ink-muted">
-                  <p className="rounded-[6px] bg-champagne-soft px-2.5 py-1.5 text-ink">
-                    1. Users can add products to a shopping cart and update quantities.
-                  </p>
-                  <p>2. Product search by name must be supported.</p>
-                  <p className="rounded-[6px] bg-terracotta-bg/80 px-2.5 py-1.5 text-terracotta-fg">
-                    3. Payment gateway is not selected yet.
-                  </p>
-                  <p className="text-[11px] text-ink-muted/70">
-                    Wrapped in &lt;UNTRUSTED_CLIENT_DOCUMENT&gt; boundary
-                  </p>
-                </div>
-              </div>
-
-              {/* Front Sheet: Verified Output */}
-              <div className="absolute bottom-2 right-2 w-[78%] max-w-[360px] rotate-[2deg] rounded-[18px] border border-champagne/80 bg-[#FFFDF8] p-5 shadow-[0_18px_42px_rgba(23,23,23,0.16)] sm:right-6">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
-                    Verified Extraction
-                  </span>
-                  <span className="rounded-full bg-olive-bg px-2 py-0.5 font-mono text-[10px] font-semibold text-olive-fg">
-                    Grounded
-                  </span>
-                </div>
-                <p className="font-editorial mt-2 text-[20px] font-medium leading-snug text-ink">
-                  Shopping Cart Management
-                </p>
-                <p className="font-editorial mt-1.5 text-[13.5px] italic text-ink-muted">
-                  &ldquo;add products to a shopping cart and update quantities&rdquo;
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-outline-soft pt-3">
-                  <span className="rounded-full bg-olive-bg px-2.5 py-0.5 text-[10px] font-semibold text-olive-fg">
-                    CONFIRMED
-                  </span>
-                  <span className="font-mono text-[10px] text-ink-muted">
-                    p. 1 · Explicit · Document
-                  </span>
-                </div>
-              </div>
-            </div>
+            <InteractiveAnalyzeShowcase />
 
             {/* Right Editorial Column */}
             <div className="lg:col-span-5">
@@ -1256,109 +1396,12 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
             </p>
           </div>
 
-          <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {/* Card 1: Clarifications */}
-            <article className="flex flex-col justify-between rounded-[20px] border border-outline/80 bg-ivory p-5 shadow-[0_6px_20px_rgba(23,23,23,0.05)]">
-              <div>
-                <p className="font-editorial text-[20px] font-medium text-ink">Clarifications</p>
-                <p className="mt-1 text-[12.5px] text-ink-muted">
-                  Prioritized client questions tied to unclear items.
-                </p>
-              </div>
-              <div className="mt-6 space-y-2">
-                <div className="rounded-[10px] border border-outline-soft bg-ivory-high p-2.5 text-[11.5px]">
-                  <span className="font-mono text-[9.5px] font-semibold text-crimson-fg">
-                    HIGH · CLR-001
-                  </span>
-                  <p className="mt-1 text-ink">Which payment gateway for checkout?</p>
-                </div>
-                <div className="rounded-[10px] border border-outline-soft bg-ivory-high p-2.5 text-[11.5px]">
-                  <span className="font-mono text-[9.5px] font-semibold text-terracotta-fg">
-                    MEDIUM · CLR-004
-                  </span>
-                  <p className="mt-1 text-ink">Preferred target launch date?</p>
-                </div>
-              </div>
-            </article>
-
-            {/* Card 2: Project Brief */}
-            <article className="flex flex-col justify-between rounded-[20px] border border-outline/80 bg-ivory p-5 shadow-[0_6px_20px_rgba(23,23,23,0.05)]">
-              <div>
-                <p className="font-editorial text-[20px] font-medium text-ink">Project Brief</p>
-                <p className="mt-1 text-[12.5px] text-ink-muted">
-                  Editable executive brief with strict scope boundaries.
-                </p>
-              </div>
-              <div className="mt-6 rounded-[12px] border border-champagne/60 bg-[#FBF6EA] p-3.5">
-                <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
-                  In Scope
-                </p>
-                <p className="font-editorial mt-1.5 text-[16px] font-medium leading-snug text-ink">
-                  ShopEase E-Commerce Platform
-                </p>
-                <p className="mt-2 border-t border-champagne/35 pt-2 text-[11px] text-ink-muted">
-                  Assumptions isolated cleanly from approved work.
-                </p>
-              </div>
-            </article>
-
-            {/* Card 3: Deliverables */}
-            <article className="flex flex-col justify-between rounded-[20px] border border-outline/80 bg-ivory p-5 shadow-[0_6px_20px_rgba(23,23,23,0.05)]">
-              <div>
-                <p className="font-editorial text-[20px] font-medium text-ink">Deliverables</p>
-                <p className="mt-1 text-[12.5px] text-ink-muted">
-                  Checklist mapped strictly to confirmed requirements.
-                </p>
-              </div>
-              <ul className="mt-6 space-y-2 text-[12px]">
-                <li className="flex items-center gap-2 rounded-[8px] bg-olive-bg/70 px-2.5 py-2 text-olive-fg">
-                  <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>Catalog &amp; search flow</span>
-                </li>
-                <li className="flex items-center gap-2 rounded-[8px] bg-ivory-high px-2.5 py-2 text-ink">
-                  <span className="size-3.5 shrink-0 rounded-full border border-outline" />
-                  <span>Shopping cart module</span>
-                </li>
-                <li className="flex items-center gap-2 rounded-[8px] bg-ivory-high px-2.5 py-2 text-ink">
-                  <span className="size-3.5 shrink-0 rounded-full border border-outline" />
-                  <span>Responsive QA pass</span>
-                </li>
-              </ul>
-            </article>
-
-            {/* Card 4: Version History */}
-            <article className="flex flex-col justify-between rounded-[20px] border border-outline/80 bg-ivory p-5 shadow-[0_6px_20px_rgba(23,23,23,0.05)]">
-              <div>
-                <p className="font-editorial text-[20px] font-medium text-ink">Version Diff</p>
-                <p className="mt-1 text-[12.5px] text-ink-muted">
-                  Immutable snapshots with forward restore.
-                </p>
-              </div>
-              <div className="mt-6 space-y-1.5 font-mono text-[10.5px]">
-                <div className="flex items-center justify-between rounded-[8px] bg-ivory-high px-2.5 py-2 text-ink">
-                  <span>v4 · USER_EDITED</span>
-                  <span className="text-olive-fg">Current</span>
-                </div>
-                <div className="flex items-center justify-between rounded-[8px] px-2.5 py-1.5 text-ink-muted">
-                  <span>v3 · CLARIFICATION</span>
-                  <GitCompareArrows className="size-3 text-champagne" aria-hidden="true" />
-                </div>
-                <div className="flex items-center justify-between rounded-[8px] px-2.5 py-1.5 text-ink-muted">
-                  <span>v2 · RESTORED</span>
-                  <span>Restore</span>
-                </div>
-                <div className="flex items-center justify-between rounded-[8px] px-2.5 py-1.5 text-ink-muted">
-                  <span>v1 · AI_GENERATED</span>
-                  <span>SHA-256</span>
-                </div>
-              </div>
-            </article>
-          </div>
+          <InteractiveStructureGrid />
         </section>
 
-        {/* 5. "ALIGN" Three Tinted Tall Showcase Cards (Craft "Organize" Rhythm) */}
+        {/* 5. "ALIGN" Three Tinted Tall Showcase Cards + Editorial Studio Photo */}
         <section id="align" className="mx-auto max-w-[1360px] px-2 py-20 sm:px-4 sm:py-24">
-          <div className="mx-auto max-w-2xl text-center">
+          <div className="br-reveal mx-auto max-w-2xl text-center">
             <h2 className="font-editorial text-[34px] font-medium leading-[1.12] tracking-[-0.02em] text-ink sm:text-[46px]">
               Collaboration that feels <em className="italic font-normal">effortless</em> for
               clients
@@ -1368,80 +1411,26 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
             </p>
           </div>
 
-          <div className="mt-12 grid gap-6 lg:grid-cols-3">
-            {/* Card A */}
-            <article className="flex flex-col justify-between overflow-hidden rounded-[26px] border border-[#D4DACD] bg-[#E8ECE3] px-6 pt-8 text-center">
-              <div>
-                <h3 className="font-editorial text-[26px] font-medium text-ink">Share Links</h3>
-                <p className="mx-auto mt-2 max-w-xs text-[13.5px] leading-relaxed text-ink-muted">
-                  Mint expiring links that keep tokens in URL fragments and out of storage.
-                </p>
-              </div>
-              <div className="mx-auto mt-8 w-full max-w-[280px] rounded-t-[16px] border border-b-0 border-outline bg-ivory p-4 text-left shadow-[0_-6px_24px_rgba(23,23,23,0.08)]">
-                <div className="flex items-center gap-2 text-[11px] font-semibold text-ink">
-                  <Lock className="size-3.5 text-olive" aria-hidden="true" />
-                  <span>/review#&lt;share_token&gt;</span>
-                </div>
-                <p className="mt-2 font-mono text-[10px] text-ink-muted">
-                  Expires in 14 days · Revocable anytime
-                </p>
-                <div className="mt-3 rounded-[8px] bg-olive-bg px-3 py-1.5 text-[11px] font-medium text-olive-fg">
-                  Header-only X-Share-Token
-                </div>
-              </div>
-            </article>
-
-            {/* Card B */}
-            <article className="flex flex-col justify-between overflow-hidden rounded-[26px] border border-[#DFD2BA] bg-[#F1E8D7] px-6 pt-8 text-center">
-              <div>
-                <h3 className="font-editorial text-[26px] font-medium text-ink">
-                  Threads &amp; Questions
-                </h3>
-                <p className="mx-auto mt-2 max-w-xs text-[13.5px] leading-relaxed text-ink-muted">
-                  Two-way client comments and client-initiated clarification requests in context.
-                </p>
-              </div>
-              <div className="mx-auto mt-8 w-full max-w-[280px] space-y-2 rounded-t-[16px] border border-b-0 border-outline bg-ivory p-4 text-left shadow-[0_-6px_24px_rgba(23,23,23,0.08)]">
-                <div className="rounded-[8px] bg-ivory-high p-2.5 text-[11.5px] text-ink-muted">
-                  &ldquo;Can we include order tracking?&rdquo;
-                </div>
-                <div className="ml-4 rounded-[8px] bg-champagne-soft p-2.5 text-[11.5px] text-ink">
-                  Added as Phase 2 assumption.
-                </div>
-              </div>
-            </article>
-
-            {/* Card C */}
-            <article className="flex flex-col justify-between overflow-hidden rounded-[26px] border border-[#DEC9BF] bg-[#F3E6DF] px-6 pt-8 text-center">
-              <div>
-                <h3 className="font-editorial text-[26px] font-medium text-ink">
-                  Recorded Sign-Off
-                </h3>
-                <p className="mx-auto mt-2 max-w-xs text-[13.5px] leading-relaxed text-ink-muted">
-                  Capture Approved or Changes Requested decisions isolated per share link.
-                </p>
-              </div>
-              <div className="mx-auto mt-8 w-full max-w-[280px] rounded-t-[16px] border border-b-0 border-outline bg-ivory p-4 text-left shadow-[0_-6px_24px_rgba(23,23,23,0.08)]">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-semibold text-ink">Brief v4 Decision</span>
-                  <span className="rounded-full bg-olive-bg px-2 py-0.5 text-[10px] font-semibold text-olive-fg">
-                    APPROVED
-                  </span>
-                </div>
-                <p className="mt-2 font-mono text-[10px] text-ink-muted">
-                  Logged in project_brief_reviews
-                </p>
-              </div>
-            </article>
-          </div>
+          <InteractiveAlignShowcase />
         </section>
 
-        {/* 6. Matte Obsidian Security & Architecture Card */}
+        {/* 6. Matte Obsidian Security & Architecture Card with Dark Editorial Texture */}
         <section
           id="security"
-          className="paper-grain mx-auto max-w-[1360px] rounded-[28px] border border-sidebar-surface bg-sidebar px-6 py-14 text-sidebar-foreground shadow-[0_16px_48px_rgba(23,23,23,0.14)] sm:px-12 sm:py-16"
+          className="br-reveal paper-grain relative mx-auto max-w-[1360px] overflow-hidden rounded-[28px] border border-sidebar-surface bg-sidebar px-6 py-14 text-sidebar-foreground shadow-[0_16px_48px_rgba(23,23,23,0.14)] sm:px-12 sm:py-16"
         >
-          <div className="flex flex-col justify-between gap-4 border-b border-sidebar-surface pb-8 lg:flex-row lg:items-end">
+          <img
+            src="/landing/security-arch.jpg"
+            alt=""
+            aria-hidden="true"
+            loading="lazy"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-40"
+          />
+          <div
+            className="pointer-events-none absolute inset-0 bg-gradient-to-br from-sidebar/90 via-sidebar/75 to-sidebar/88"
+            aria-hidden="true"
+          />
+          <div className="relative z-10 flex flex-col justify-between gap-4 border-b border-white/10 pb-8 lg:flex-row lg:items-end">
             <div className="max-w-2xl">
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-champagne">
                 Security &amp; Infrastructure
@@ -1456,12 +1445,15 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
             </p>
           </div>
 
-          <div className="mt-10 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="relative z-10 mt-10 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
             {SECURITY_ITEMS.map((item) => (
-              <div key={item.index}>
+              <div
+                key={item.index}
+                className="rounded-[16px] border border-white/10 bg-sidebar/55 p-5 backdrop-blur-sm transition-colors hover:border-champagne/40"
+              >
                 <span className="font-mono text-[11px] text-champagne">{item.index}</span>
                 <h3 className="mt-2.5 text-[15px] font-semibold text-cream">{item.title}</h3>
-                <p className="mt-2 text-[13px] leading-relaxed text-sidebar-muted">
+                <p className="mt-2 break-words text-[13px] leading-relaxed text-sidebar-muted">
                   {item.body}
                 </p>
               </div>
@@ -1510,6 +1502,7 @@ export function LandingPage({ onEnterWorkspace }: LandingPageProps) {
             </div>
           </div>
         </section>
+        </div>
       </main>
 
       {/* Craft-Style Inset Matte-Black Rounded Footer */}
