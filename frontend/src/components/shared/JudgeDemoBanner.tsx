@@ -22,11 +22,11 @@ export function JudgeDemoBanner({
   return (
     <section
       aria-label="Judge Demo Evaluation Panel"
-      className="flex min-w-0 flex-col justify-between gap-3 rounded-[14px] border border-champagne bg-ivory p-4 shadow-[0_2px_12px_rgba(23,23,23,0.04)] sm:flex-row sm:items-center sm:px-5 sm:py-4"
+      className="br-fade-in flex min-w-0 flex-col justify-between gap-4 rounded-[22px] border border-champagne/65 bg-ivory/95 p-4 shadow-[0_8px_28px_rgba(23,23,23,0.05)] backdrop-blur-sm sm:flex-row sm:items-center sm:px-6 sm:py-5"
     >
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded-[6px] border border-champagne bg-champagne-soft px-2 py-0.5 text-[11px] font-semibold text-ink">
+          <span className="inline-flex items-center gap-1 rounded-full border border-champagne/70 bg-champagne-soft px-2.5 py-0.5 text-[11px] font-semibold text-ink">
             <Sparkles className="size-3 text-terracotta" aria-hidden="true" />
             Judge Demo Mode
           </span>
@@ -51,7 +51,7 @@ export function JudgeDemoBanner({
           type="button"
           disabled={isLoadingSample || isGenerating}
           onClick={onLoadSampleProject}
-          className="inline-flex items-center justify-center gap-2 rounded-[8px] border border-outline bg-ivory-high px-4 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low disabled:opacity-60"
+          className="inline-flex items-center justify-center gap-2 rounded-full border border-outline bg-ivory-high/90 px-4 py-2 text-[13px] font-medium text-ink shadow-[0_2px_8px_rgba(23,23,23,0.04)] transition-all hover:-translate-y-0.5 hover:border-champagne/70 hover:bg-ivory disabled:opacity-60"
         >
           {isLoadingSample ? (
             <Loader2 className="size-4 animate-spin text-terracotta" aria-hidden="true" />
@@ -66,7 +66,7 @@ export function JudgeDemoBanner({
             type="button"
             disabled={isGenerating || isLoadingSample}
             onClick={onAnalyseSampleProject}
-            className="inline-flex items-center justify-center gap-2 rounded-[8px] bg-primary px-4 py-2 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-2 rounded-full bg-primary px-5 py-2 text-[13px] font-medium text-ivory shadow-[0_6px_18px_rgba(23,23,23,0.16)] transition-all hover:-translate-y-0.5 hover:bg-sidebar-surface disabled:opacity-60"
           >
             {isGenerating ? (
               <Loader2 className="size-4 animate-spin text-champagne" aria-hidden="true" />

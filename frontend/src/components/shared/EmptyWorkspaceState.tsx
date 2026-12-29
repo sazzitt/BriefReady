@@ -12,18 +12,18 @@ export function EmptyWorkspaceState({
   onGoToRequest,
 }: EmptyWorkspaceStateProps) {
   return (
-    <section className="mx-auto max-w-2xl rounded-[14px] border border-outline bg-ivory/90 p-10 text-center shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
-      <div className="mx-auto flex size-11 items-center justify-center rounded-[8px] border border-outline bg-ivory-high text-ink">
+    <section className="br-fade-in mx-auto max-w-2xl rounded-[26px] border border-outline/80 bg-ivory/95 p-10 text-center shadow-[0_12px_36px_rgba(23,23,23,0.06)] sm:p-12">
+      <div className="mx-auto flex size-12 items-center justify-center rounded-full border border-champagne/50 bg-champagne-soft text-ink">
         <FileText className="size-5" aria-hidden="true" />
       </div>
-      <h2 className="mt-4 text-[18px] font-semibold tracking-[-0.2px] text-ink">{title}</h2>
+      <h2 className="font-editorial mt-5 text-[28px] font-medium leading-tight tracking-[-0.02em] text-ink">{title}</h2>
       <p className="mx-auto mt-1.5 max-w-md text-[14px] leading-relaxed text-ink-muted">
         {description}
       </p>
       <button
         type="button"
         onClick={onGoToRequest}
-        className="mt-6 inline-flex items-center justify-center rounded-[8px] bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface"
+        className="mt-6 inline-flex items-center justify-center rounded-full bg-primary px-6 py-2.5 text-[13px] font-medium text-ivory shadow-[0_6px_18px_rgba(23,23,23,0.15)] transition-all hover:-translate-y-0.5 hover:bg-sidebar-surface"
       >
         Go to Project Request
       </button>

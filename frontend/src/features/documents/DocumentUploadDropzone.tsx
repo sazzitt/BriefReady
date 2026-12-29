@@ -93,11 +93,11 @@ export function DocumentUploadDropzone({
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          'flex flex-col items-center justify-center rounded-[12px] border border-dashed text-center transition-colors',
+          'flex flex-col items-center justify-center rounded-[18px] border border-dashed text-center transition-colors',
           compact ? 'gap-2.5 p-4' : 'gap-3 p-6',
           isDragging
             ? 'border-champagne bg-champagne-soft/45'
-            : 'border-outline bg-ivory-high/85 hover:border-champagne',
+            : 'border-outline/90 bg-ivory-high/65 hover:border-champagne hover:bg-champagne-soft/25',
           disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
         )}
         onClick={() => {
@@ -126,7 +126,7 @@ export function DocumentUploadDropzone({
           className="sr-only"
         />
 
-        <span className="inline-flex size-10 items-center justify-center rounded-[10px] bg-sidebar text-champagne">
+        <span className="inline-flex size-11 items-center justify-center rounded-full bg-sidebar text-champagne shadow-[0_6px_16px_rgba(23,23,23,0.16)]">
           {activeUploading ? (
             <Loader2 className="size-4 animate-spin" aria-hidden="true" />
           ) : (
@@ -152,7 +152,7 @@ export function DocumentUploadDropzone({
       {bannerError ? (
         <div
           role="alert"
-          className="flex items-start justify-between gap-2 rounded-[8px] border border-crimson/30 bg-crimson-bg px-3.5 py-2.5 text-[12px] text-crimson-fg"
+          className="flex items-start justify-between gap-2 rounded-[12px] border border-crimson/30 bg-crimson-bg px-3.5 py-2.5 text-[12px] text-crimson-fg"
         >
           <span className="flex items-start gap-2">
             <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -163,7 +163,7 @@ export function DocumentUploadDropzone({
               type="button"
               onClick={onClearFeedback}
               aria-label="Dismiss upload error"
-              className="rounded p-0.5 hover:bg-ivory/60"
+              className="rounded-full p-0.5 hover:bg-ivory/60"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>
@@ -172,7 +172,7 @@ export function DocumentUploadDropzone({
       ) : null}
 
       {bannerNotice ? (
-        <div className="flex items-start justify-between gap-2 rounded-[8px] border border-olive/30 bg-olive-bg px-3.5 py-2.5 text-[12px] text-olive-fg">
+        <div className="flex items-start justify-between gap-2 rounded-[12px] border border-olive/30 bg-olive-bg px-3.5 py-2.5 text-[12px] text-olive-fg">
           <span className="flex items-start gap-2">
             <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
             <span className="break-words">{bannerNotice}</span>
@@ -182,7 +182,7 @@ export function DocumentUploadDropzone({
               type="button"
               onClick={onClearFeedback}
               aria-label="Dismiss upload notice"
-              className="rounded p-0.5 hover:bg-ivory/60"
+              className="rounded-full p-0.5 hover:bg-ivory/60"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>
@@ -195,7 +195,7 @@ export function DocumentUploadDropzone({
           {uploadItems.map((item) => (
             <li
               key={item.localId}
-              className="rounded-[8px] border border-outline bg-ivory px-3.5 py-2.5 text-[12px]"
+              className="rounded-[12px] border border-outline bg-ivory px-3.5 py-2.5 text-[12px]"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="min-w-0 truncate font-medium text-ink">{item.filename}</span>
@@ -232,7 +232,7 @@ export function DocumentUploadDropzone({
       ) : null}
 
       {stagedFiles && stagedFiles.length > 0 ? (
-        <div className="rounded-[10px] border border-outline bg-ivory p-3">
+        <div className="rounded-[14px] border border-outline bg-ivory p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-[12px] font-medium text-ink">
               Staged for upload &amp; analysis ({stagedFiles.length})
@@ -248,12 +248,12 @@ export function DocumentUploadDropzone({
               return (
                 <li
                   key={`${file.name}-${file.size}-${index}`}
-                  className="flex items-center justify-between gap-2 rounded-[8px] border border-outline-soft bg-ivory-high px-3 py-2 text-[12px]"
+                  className="flex items-center justify-between gap-2 rounded-[12px] border border-outline-soft bg-ivory-high px-3 py-2 text-[12px]"
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <FileText className="size-3.5 shrink-0 text-terracotta" aria-hidden="true" />
                     <span className="truncate font-medium text-ink">{file.name}</span>
-                    <span className="rounded-[4px] border border-outline bg-cream px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                    <span className="rounded-full border border-outline bg-cream px-2 py-0.5 font-mono text-[10px] text-ink-muted">
                       {extLabel}
                     </span>
                     <span className="font-mono text-[11px] text-ink-muted tabular-nums">
@@ -269,7 +269,7 @@ export function DocumentUploadDropzone({
                         onRemoveStagedFile(index)
                       }}
                       aria-label={`Remove ${file.name}`}
-                      className="rounded p-1 text-ink-muted transition-colors hover:bg-cream hover:text-crimson-fg disabled:opacity-50"
+                      className="rounded-full p-1 text-ink-muted transition-colors hover:bg-cream hover:text-crimson-fg disabled:opacity-50"
                     >
                       <X className="size-3.5" aria-hidden="true" />
                     </button>

@@ -45,10 +45,10 @@ export function DeliverablesChecklistView({
   return (
     <div className="flex min-w-0 flex-col gap-6">
       {/* Header & Overall Progress */}
-      <section className="flex min-w-0 flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-4 shadow-[0_2px_12px_rgba(23,23,23,0.04)] sm:p-6">
+      <section className="flex min-w-0 flex-col gap-4 rounded-[24px] border border-outline/80 bg-ivory/95 p-5 shadow-[0_10px_32px_rgba(23,23,23,0.055)] sm:p-7">
         <div className="flex min-w-0 flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div className="flex min-w-0 flex-col gap-1">
-            <h1 className="break-words text-[20px] font-semibold leading-[28px] tracking-[-0.4px] text-ink sm:text-[24px] sm:leading-[32px]">
+            <h1 className="font-editorial break-words text-[28px] font-medium leading-[1.15] tracking-[-0.02em] text-ink sm:text-[32px]">
               Deliverables Checklist
             </h1>
             <p className="break-words text-[14px] text-ink-muted tabular-nums">
@@ -70,7 +70,7 @@ export function DeliverablesChecklistView({
               <button
                 type="button"
                 onClick={handleExportChecklist}
-                className="inline-flex items-center gap-1.5 rounded-[8px] bg-primary px-4 py-2 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface"
+                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory shadow-[0_6px_18px_rgba(23,23,23,0.14)] transition-all hover:-translate-y-0.5 hover:bg-sidebar-surface"
               >
                 <Download className="size-4 text-champagne" aria-hidden="true" />
                 <span>Export All</span>
@@ -80,7 +80,7 @@ export function DeliverablesChecklistView({
         </div>
 
         <div
-          className="h-2 w-full overflow-hidden rounded-[6px] border border-outline-soft bg-cream-low"
+          className="h-2 w-full overflow-hidden rounded-full bg-cream-low"
           role="progressbar"
           aria-valuenow={progressPercent}
           aria-valuemin={0}
@@ -88,7 +88,7 @@ export function DeliverablesChecklistView({
           aria-label="Deliverables completion progress"
         >
           <div
-            className="h-full bg-primary transition-all duration-200"
+            className="h-full rounded-full bg-olive transition-all duration-300"
             style={{ width: `${progressPercent}%` }}
           />
         </div>
@@ -103,7 +103,7 @@ export function DeliverablesChecklistView({
               <article
                 key={item.db_id}
                 className={cn(
-                  'flex h-full min-w-0 flex-col justify-between gap-4 rounded-[14px] border bg-ivory p-4 shadow-[0_2px_12px_rgba(23,23,23,0.04)] transition-colors sm:p-6',
+                  'flex h-full min-w-0 flex-col justify-between gap-4 rounded-[20px] border bg-ivory p-4 shadow-[0_6px_22px_rgba(23,23,23,0.045)] transition-all hover:-translate-y-0.5 hover:border-champagne/60 sm:p-6',
                   item.completed ? 'border-olive/40' : 'border-outline',
                 )}
               >

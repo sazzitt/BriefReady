@@ -149,10 +149,10 @@ export function ResultsDashboardView({
       <section className="flex min-w-0 flex-col justify-between gap-4 md:flex-row md:items-center">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <h1 className="min-w-0 break-words text-[20px] font-semibold leading-[28px] tracking-[-0.4px] text-ink text-balance sm:text-[24px] sm:leading-[32px]">
+            <h1 className="font-editorial min-w-0 break-words text-[28px] font-medium leading-[1.15] tracking-[-0.02em] text-ink text-balance sm:text-[32px]">
               {workspace.project.title}
             </h1>
-            <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-champagne/60 bg-champagne-soft px-2.5 py-1 text-[12px] font-medium text-ink">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-champagne/60 bg-champagne-soft px-3 py-1 text-[12px] font-medium text-ink shadow-[0_2px_8px_rgba(23,23,23,0.03)]">
               Analysis Active
             </span>
           </div>
@@ -169,7 +169,7 @@ export function ResultsDashboardView({
             <button
               type="button"
               onClick={onNavigateToClarifications}
-              className="inline-flex items-center gap-2 rounded-[8px] border border-terracotta/40 bg-terracotta-bg px-4 py-2 text-[13px] font-medium text-terracotta-fg transition-colors hover:bg-terracotta/20"
+              className="inline-flex items-center gap-2 rounded-full border border-terracotta/40 bg-terracotta-bg px-4 py-2 text-[13px] font-medium text-terracotta-fg shadow-[0_4px_14px_rgba(23,23,23,0.05)] transition-all hover:-translate-y-0.5 hover:bg-terracotta/20"
             >
               <span>Resolve Clarifications ({metrics.openClarificationsCount})</span>
             </button>
@@ -178,7 +178,7 @@ export function ResultsDashboardView({
           <button
             type="button"
             onClick={onNavigateToBrief}
-            className="inline-flex items-center gap-2 rounded-[8px] border border-outline bg-ivory px-4 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low"
+            className="inline-flex items-center gap-2 rounded-full border border-outline/80 bg-ivory px-4 py-2 text-[13px] font-medium text-ink shadow-[0_4px_14px_rgba(23,23,23,0.04)] transition-all hover:-translate-y-0.5 hover:bg-cream-low"
           >
             <FileText className="size-4" aria-hidden="true" />
             <span>Open Brief</span>
@@ -187,7 +187,7 @@ export function ResultsDashboardView({
           <button
             type="button"
             onClick={onNavigateToRequest}
-            className="inline-flex items-center gap-2 rounded-[8px] bg-primary px-4 py-2 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface"
+            className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2 text-[13px] font-medium text-ivory shadow-[0_6px_18px_rgba(23,23,23,0.14)] transition-all hover:-translate-y-0.5 hover:bg-sidebar-surface"
           >
             <RefreshCw className="size-4 text-champagne" aria-hidden="true" />
             <span>Re-analyze Request</span>
@@ -200,7 +200,7 @@ export function ResultsDashboardView({
         aria-label="Project metrics"
         className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4"
       >
-        <article className="flex h-full flex-col justify-between gap-2 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+        <article className="flex h-full flex-col justify-between gap-2 rounded-[22px] border border-outline/80 bg-ivory p-6 shadow-[0_8px_28px_rgba(23,23,23,0.05)]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[13px] font-medium text-ink-muted">
               Extracted Requirements
@@ -217,7 +217,7 @@ export function ResultsDashboardView({
           </div>
         </article>
 
-        <article className="flex h-full flex-col justify-between gap-2 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+        <article className="flex h-full flex-col justify-between gap-2 rounded-[22px] border border-outline/80 bg-ivory p-6 shadow-[0_8px_28px_rgba(23,23,23,0.05)]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[13px] font-medium text-ink-muted">
               Brief Clarity Score
@@ -234,7 +234,7 @@ export function ResultsDashboardView({
           </div>
         </article>
 
-        <article className="flex h-full flex-col justify-between gap-2 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+        <article className="flex h-full flex-col justify-between gap-2 rounded-[22px] border border-outline/80 bg-ivory p-6 shadow-[0_8px_28px_rgba(23,23,23,0.05)]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[13px] font-medium text-ink-muted">
               Deliverables Mapped
@@ -251,7 +251,7 @@ export function ResultsDashboardView({
           </div>
         </article>
 
-        <article className="flex h-full flex-col justify-between gap-2 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+        <article className="flex h-full flex-col justify-between gap-2 rounded-[22px] border border-outline/80 bg-ivory p-6 shadow-[0_8px_28px_rgba(23,23,23,0.05)]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[13px] font-medium text-ink-muted">
               Open Clarifications
@@ -271,7 +271,7 @@ export function ResultsDashboardView({
 
       {/* Main Grid: Extracted Requirements (8 cols) + Recent Projects & Status (4 cols) */}
       <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        <section className="flex min-w-0 flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-4 shadow-[0_2px_12px_rgba(23,23,23,0.04)] sm:p-6 lg:col-span-8">
+        <section className="flex min-w-0 flex-col gap-4 rounded-[22px] border border-outline/80 bg-ivory p-4 shadow-[0_8px_28px_rgba(23,23,23,0.05)] sm:p-6 lg:col-span-8">
           <div className="flex flex-col justify-between gap-3 border-b border-outline-soft pb-4 xl:flex-row xl:items-center">
             <div className="min-w-0">
               <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
@@ -295,10 +295,10 @@ export function ResultsDashboardView({
                   aria-selected={filter === key}
                   onClick={() => setFilter(key)}
                   className={cn(
-                    'rounded-[6px] px-3 py-1.5 text-[12px] font-medium transition-colors',
+                    'rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-all',
                     filter === key
-                      ? 'bg-primary text-ivory'
-                      : 'border border-outline bg-ivory-high text-ink-muted hover:text-ink',
+                      ? 'bg-primary text-ivory shadow-[0_4px_12px_rgba(23,23,23,0.12)]'
+                      : 'border border-outline/80 bg-ivory-high text-ink-muted hover:border-champagne/60 hover:text-ink',
                   )}
                 >
                   {key === 'ALL' ? 'All' : STATUS_BADGE_MAP[key].label}
@@ -333,23 +333,23 @@ export function ResultsDashboardView({
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {req.category ? (
-                        <span className="inline-flex items-center rounded-[6px] border border-outline bg-ivory px-2 py-1 text-[11px] font-medium text-ink-muted">
+                        <span className="inline-flex items-center rounded-full border border-outline/80 bg-ivory px-2.5 py-1 text-[11px] font-medium text-ink-muted">
                           {req.category}
                         </span>
                       ) : null}
                       {req.priority ? (
-                        <span className="inline-flex items-center rounded-[6px] border border-outline bg-ivory px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                        <span className="inline-flex items-center rounded-full border border-outline/80 bg-ivory px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
                           {req.priority}
                         </span>
                       ) : null}
                       <span
                         className={cn(
-                          'inline-flex items-center gap-1 rounded-[6px] border px-2 py-1 text-[11px] font-medium',
+                          'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium',
                           origin.kind === 'AI_INFERRED'
                             ? 'border-terracotta/30 bg-terracotta-bg/70 text-terracotta-fg'
                             : origin.kind === 'DOCUMENT_EXPLICIT'
                               ? 'border-olive/30 bg-olive-bg/70 text-olive-fg'
-                              : 'border-outline bg-cream text-ink-muted',
+                              : 'border-outline/80 bg-cream text-ink-muted',
                         )}
                       >
                         {origin.kind === 'AI_INFERRED' ? (
@@ -362,7 +362,7 @@ export function ResultsDashboardView({
 
                       <span
                         className={cn(
-                          'inline-flex items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[12px] font-medium',
+                          'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium',
                           meta.badgeClass,
                         )}
                       >
@@ -383,7 +383,7 @@ export function ResultsDashboardView({
                           onClick={() =>
                             onInspectDocument(origin.linkedDocument!.id, origin.sourcePage)
                           }
-                          className="inline-flex items-center gap-1.5 rounded-[6px] border border-champagne/60 bg-champagne-soft/60 px-2.5 py-1 font-medium text-ink transition-colors hover:bg-champagne-soft"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-champagne/60 bg-champagne-soft/60 px-2.5 py-1 font-medium text-ink transition-colors hover:bg-champagne-soft"
                         >
                           <FileText className="size-3.5 text-terracotta" aria-hidden="true" />
                           <span>{origin.displaySourceLabel}</span>
@@ -396,7 +396,7 @@ export function ResultsDashboardView({
                           <ExternalLink className="size-3 text-ink-muted" aria-hidden="true" />
                         </button>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-outline bg-ivory px-2.5 py-1 text-[11px] font-medium text-ink-muted">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-outline/80 bg-ivory px-2.5 py-1 text-[11px] font-medium text-ink-muted">
                           <FileText className="size-3" aria-hidden="true" />
                           <span>Source: {origin.displaySourceLabel}</span>
                         </span>
@@ -424,7 +424,7 @@ export function ResultsDashboardView({
 
         {/* Right Column: Recent Projects & Activity Summary */}
         <div className="flex min-w-0 flex-col gap-6 lg:col-span-4">
-          <section className="flex flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+          <section className="flex flex-col gap-4 rounded-[22px] border border-outline/80 bg-ivory p-6 shadow-[0_8px_28px_rgba(23,23,23,0.05)]">
             <div className="flex items-center justify-between">
               <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
                 Recent Projects
@@ -471,7 +471,7 @@ export function ResultsDashboardView({
             </div>
           </section>
 
-          <section className="flex flex-col gap-4 rounded-[14px] border border-outline bg-ivory p-6 shadow-[0_2px_12px_rgba(23,23,23,0.04)]">
+          <section className="flex flex-col gap-4 rounded-[22px] border border-outline/80 bg-ivory p-6 shadow-[0_8px_28px_rgba(23,23,23,0.05)]">
             <h2 className="text-[18px] font-semibold tracking-[-0.2px] text-ink">
               Workspace Status
             </h2>

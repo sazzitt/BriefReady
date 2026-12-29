@@ -38,7 +38,7 @@ export function AnalysisProgressCard({
       aria-live={isFailed ? 'assertive' : 'polite'}
       aria-label="Project analysis progress"
       className={cn(
-        'min-w-0 w-full overflow-hidden rounded-[12px] border p-4 sm:p-5 transition-colors',
+        'min-w-0 w-full overflow-hidden rounded-[18px] border p-4 sm:p-5 transition-colors shadow-[0_6px_22px_rgba(23,23,23,0.04)]',
         isFailed
           ? 'border-terracotta/45 bg-terracotta-bg/50'
           : 'border-champagne/45 bg-ivory-high',
@@ -109,7 +109,7 @@ export function AnalysisProgressCard({
             <li
               key={stage.id}
               className={cn(
-                'flex min-w-0 w-full items-center justify-between gap-2 rounded-[8px] border px-3 py-2 text-[12px]',
+                'flex min-w-0 w-full items-center justify-between gap-2 rounded-[12px] border px-3 py-2 text-[12px]',
                 isDone
                   ? 'border-olive/35 bg-olive-bg text-olive-fg'
                   : isActive
@@ -160,7 +160,7 @@ export function AnalysisProgressCard({
               type="button"
               disabled={isRetrying}
               onClick={onDismissFailure}
-              className="rounded-[8px] border border-outline bg-ivory px-3 py-1.5 text-[12px] font-medium text-ink-muted hover:text-ink disabled:opacity-60"
+              className="rounded-full border border-outline bg-ivory px-3.5 py-1.5 text-[12px] font-medium text-ink-muted transition-colors hover:border-champagne/70 hover:text-ink disabled:opacity-60"
             >
               Dismiss
             </button>
@@ -169,7 +169,7 @@ export function AnalysisProgressCard({
             type="button"
             disabled={isRetrying}
             onClick={onRetry}
-            className="inline-flex items-center gap-1.5 rounded-[8px] bg-primary px-3.5 py-1.5 text-[12px] font-medium text-ivory hover:bg-sidebar-surface disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-[12px] font-medium text-ivory shadow-[0_4px_14px_rgba(23,23,23,0.14)] transition-all hover:-translate-y-0.5 hover:bg-sidebar-surface disabled:opacity-60"
           >
             <RotateCcw className="size-3.5 text-champagne" aria-hidden="true" />
             <span>Retry Analysis</span>

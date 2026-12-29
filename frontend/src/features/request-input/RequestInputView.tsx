@@ -148,17 +148,17 @@ export function RequestInputView({
   return (
     <section
       aria-labelledby="request-input-heading"
-      className="flex min-w-0 flex-col gap-6 rounded-[14px] border border-outline bg-ivory/90 p-4 shadow-[0_4px_24px_rgba(23,23,23,0.05)] backdrop-blur-md sm:p-6 lg:p-8"
+      className="br-fade-in flex min-w-0 flex-col gap-6 rounded-[26px] border border-outline/80 bg-ivory/95 p-5 shadow-[0_12px_36px_rgba(23,23,23,0.06)] backdrop-blur-md sm:p-7 lg:p-9"
     >
       <div className="flex min-w-0 flex-col justify-between gap-4 sm:flex-row sm:items-start">
         <div className="flex min-w-0 max-w-prose flex-col gap-1">
           <h1
             id="request-input-heading"
-            className="break-words text-[20px] font-semibold leading-[28px] tracking-[-0.4px] text-ink text-balance sm:text-[24px] sm:leading-[32px]"
+            className="font-editorial break-words text-[28px] font-medium leading-[1.12] tracking-[-0.02em] text-ink text-balance sm:text-[34px]"
           >
             Client Request Input
           </h1>
-          <p className="text-[14px] leading-[20px] text-ink-muted text-pretty">
+          <p className="text-[14px] leading-[1.6] text-ink-muted text-pretty">
             Paste an unstructured email, meeting note, or client message to extract requirements,
             surface gaps, and build an actionable project brief.
           </p>
@@ -168,7 +168,7 @@ export function RequestInputView({
           type="button"
           disabled={isGenerating}
           onClick={handleLoadSample}
-          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-[8px] border border-outline bg-ivory-high px-4 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60"
+          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-outline bg-ivory-high/90 px-4 py-2 text-[13px] font-medium text-ink shadow-[0_2px_10px_rgba(23,23,23,0.04)] transition-all hover:-translate-y-0.5 hover:border-champagne/70 hover:bg-ivory focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60"
         >
           <Zap className="size-4 text-terracotta" aria-hidden="true" />
           <span>Load sample request</span>
@@ -193,7 +193,7 @@ export function RequestInputView({
             onChange={(e) => setOriginalText(e.target.value)}
             disabled={isGenerating}
             placeholder="Paste raw client emails, chat threads, or discovery call notes..."
-            className="w-full resize-y rounded-[8px] border border-outline bg-ivory p-4 text-[14px] leading-[20px] text-ink placeholder:text-ink-muted/70 transition-colors focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
+            className="w-full resize-y rounded-[16px] border border-outline/85 bg-ivory-high/65 p-4 text-[14px] leading-[20px] text-ink placeholder:text-ink-muted/70 transition-all focus:border-champagne focus:bg-ivory focus:outline-none focus:ring-2 focus:ring-champagne/25 disabled:opacity-60 sm:p-5"
           />
         </label>
 
@@ -214,7 +214,7 @@ export function RequestInputView({
             onChange={(e) => setProjectContext(e.target.value)}
             disabled={isGenerating}
             placeholder="e.g. B2B SaaS web app, regulated healthcare portal, existing Shopify store"
-            className="w-full rounded-[8px] border border-outline bg-ivory px-4 py-2.5 text-[14px] leading-[20px] text-ink placeholder:text-ink-muted/70 transition-colors focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
+            className="w-full rounded-[16px] border border-outline/85 bg-ivory-high/65 px-4 py-3 text-[14px] leading-[20px] text-ink placeholder:text-ink-muted/70 transition-all focus:border-champagne focus:bg-ivory focus:outline-none focus:ring-2 focus:ring-champagne/25 disabled:opacity-60"
           />
         </label>
 
@@ -251,7 +251,7 @@ export function RequestInputView({
                         key={doc.id}
                         type="button"
                         onClick={() => onInspectDocument?.(doc.id)}
-                        className="inline-flex items-center gap-1.5 rounded-[6px] border border-outline bg-ivory-high px-2.5 py-1 text-[11px] font-medium text-ink transition-colors hover:border-champagne"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-ivory-high px-3 py-1 text-[11px] font-medium text-ink transition-colors hover:border-champagne"
                       >
                         <FileText className="size-3 text-terracotta" aria-hidden="true" />
                         <span className="max-w-[180px] truncate">{doc.filename}</span>
@@ -284,7 +284,7 @@ export function RequestInputView({
           </p>
         ) : null}
 
-        <div className="flex flex-col justify-between gap-4 border-t border-outline-soft pt-4 sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-4 border-t border-outline-soft/80 pt-5 sm:flex-row sm:items-center">
           <span className="text-[13px] text-ink-muted">
             Extracts requirements, deliverables, and open questions automatically.
           </span>
@@ -299,14 +299,14 @@ export function RequestInputView({
                     onClick={() => {
                       void submitRequest(false)
                     }}
-                    className="inline-flex items-center justify-center rounded-[8px] border border-outline bg-ivory px-4 py-2.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low disabled:opacity-60"
+                    className="inline-flex items-center justify-center rounded-full border border-outline bg-ivory px-4 py-2.5 text-[13px] font-medium text-ink transition-colors hover:border-champagne/70 hover:bg-ivory-high disabled:opacity-60"
                   >
                     Analyze as New Project
                   </button>
                   <button
                     type="submit"
                     disabled={isGenerating}
-                    className="inline-flex max-w-full items-center justify-center gap-2 rounded-[8px] bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60 sm:px-6"
+                    className="inline-flex max-w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory shadow-[0_6px_20px_rgba(23,23,23,0.16)] transition-all hover:-translate-y-0.5 hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60 sm:px-6"
                   >
                     {isGenerating ? (
                       <Loader2
@@ -331,14 +331,14 @@ export function RequestInputView({
                     onClick={() => {
                       void submitRequest(true)
                     }}
-                    className="inline-flex items-center justify-center rounded-[8px] border border-outline bg-ivory px-4 py-2.5 text-[13px] font-medium text-ink transition-colors hover:bg-cream-low disabled:opacity-60"
+                    className="inline-flex items-center justify-center rounded-full border border-outline bg-ivory px-4 py-2.5 text-[13px] font-medium text-ink transition-colors hover:border-champagne/70 hover:bg-ivory-high disabled:opacity-60"
                   >
                     Update Current Project
                   </button>
                   <button
                     type="submit"
                     disabled={isGenerating}
-                    className="inline-flex max-w-full items-center justify-center gap-2 rounded-[8px] bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60 sm:px-6"
+                    className="inline-flex max-w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory shadow-[0_6px_20px_rgba(23,23,23,0.16)] transition-all hover:-translate-y-0.5 hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60 sm:px-6"
                   >
                     {isGenerating ? (
                       <Loader2
@@ -360,7 +360,7 @@ export function RequestInputView({
               <button
                 type="submit"
                 disabled={isGenerating}
-                className="inline-flex max-w-full items-center justify-center gap-2 rounded-[8px] bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory transition-colors hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60 sm:px-6"
+                className="inline-flex max-w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-2.5 text-[13px] font-medium text-ivory shadow-[0_6px_20px_rgba(23,23,23,0.16)] transition-all hover:-translate-y-0.5 hover:bg-sidebar-surface active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:opacity-60 sm:px-6"
               >
                 {isGenerating ? (
                   <Loader2
