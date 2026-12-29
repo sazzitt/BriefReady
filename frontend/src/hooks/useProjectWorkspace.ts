@@ -102,6 +102,7 @@ export function useProjectWorkspace() {
   const isGeneratingRef = useRef(false)
   const isLoadingSampleRef = useRef(false)
   const retrySampleRef = useRef<(() => Promise<void>) | null>(null)
+  const retryOwnerRef = useRef<'sample' | 'projects' | null>(null)
   const didWarmBackendRef = useRef(false)
   const generationAttemptRef = useRef(0)
   const generationAbortRef = useRef<AbortController | null>(null)
@@ -179,6 +180,8 @@ export function useProjectWorkspace() {
         },
         onStartGeneration: (initialProgress) => {
           setIsGenerating(true)
+          retryOwnerRef.current = null
+          setRetryAction(null)
           setErrorMessage(null)
           setInfoMessage(null)
           setAnalysisProgress(initialProgress)
@@ -256,6 +259,8 @@ export function useProjectWorkspace() {
       cancelActiveGeneration()
       resetAnalysisProgress()
       setIsLoadingWorkspace(true)
+      retryOwnerRef.current = null
+      setRetryAction(null)
       setErrorMessage(null)
       try {
         const workspace = await api.getProjectWorkspace(projectId)
@@ -301,15 +306,18 @@ export function useProjectWorkspace() {
           return merged
         })
         setRetryAction(null)
+        retryOwnerRef.current = null
       } catch (err) {
         if (isCancelled?.() || (err instanceof BriefReadyApiError && err.isUnauthorized)) {
           return
         }
         setErrorMessage(formatErrorMessage(err, 'Unable to load saved projects.'))
         if (isTransientNoticeError(err)) {
+          retryOwnerRef.current = 'projects'
           setRetryAction({
             label: 'Retry Loading Projects',
             onRetry: () => {
+              retryOwnerRef.current = null
               setErrorMessage(null)
               setRetryAction(null)
               void loadProjectsList()
@@ -324,6 +332,11 @@ export function useProjectWorkspace() {
   useEffect(() => {
     if (authStatus === 'loading') {
       return
+    }
+    if (authStatus === 'unauthenticated' && retryOwnerRef.current === 'sample') {
+      retryOwnerRef.current = null
+      setRetryAction(null)
+      setErrorMessage(null)
     }
     const canFetch = authStatus === 'authenticated' || Boolean(getStoredClaimToken())
     if (!canFetch) {
@@ -341,6 +354,8 @@ export function useProjectWorkspace() {
     resetAnalysisProgress()
     setActiveWorkspace(null)
     setActiveSection('request-input')
+    retryOwnerRef.current = null
+    setRetryAction(null)
     setErrorMessage(null)
     setInfoMessage(null)
   }, [cancelActiveGeneration, resetAnalysisProgress])
@@ -614,6 +629,7 @@ export function useProjectWorkspace() {
     cancelActiveGeneration()
     resetAnalysisProgress()
     setIsLoadingSample(true)
+    retryOwnerRef.current = null
     setErrorMessage(null)
     setRetryAction(null)
     setInfoMessage(null)
@@ -631,6 +647,7 @@ export function useProjectWorkspace() {
     } catch (err) {
       setErrorMessage(formatErrorMessage(err, 'Failed to load ShopEase sample project.'))
       if (isTransientNoticeError(err)) {
+        retryOwnerRef.current = 'sample'
         setRetryAction({
           label: 'Retry Sample Load',
           onRetry: () => {
@@ -651,6 +668,7 @@ export function useProjectWorkspace() {
   }, [loadJudgeSampleProject])
 
   const dismissMessages = useCallback(() => {
+    retryOwnerRef.current = null
     setErrorMessage(null)
     setRetryAction(null)
     setInfoMessage(null)

@@ -23,10 +23,10 @@ export function WorkspaceNotice({
     <div
       role={isError ? 'alert' : 'status'}
       className={cn(
-        'flex items-start justify-between gap-3 rounded-[10px] border px-4 py-3 text-[13px]',
+        'br-fade-in flex items-start justify-between gap-3 rounded-[18px] border px-4 py-3 text-[13px] shadow-[0_6px_22px_rgba(23,23,23,0.04)]',
         isError
-          ? 'border-crimson/30 bg-crimson-bg text-crimson-fg'
-          : 'border-olive/30 bg-olive-bg text-olive-fg',
+          ? 'border-crimson/30 bg-crimson-bg/95 text-crimson-fg'
+          : 'border-olive/30 bg-olive-bg/95 text-olive-fg',
       )}
     >
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -38,7 +38,7 @@ export function WorkspaceNotice({
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex items-center gap-1 rounded-[6px] border border-crimson/35 bg-ivory px-2.5 py-1 text-[12px] font-medium text-ink transition-colors hover:bg-cream-low"
+            className="inline-flex items-center gap-1.5 rounded-full border border-crimson/35 bg-ivory px-3 py-1 text-[12px] font-medium text-ink shadow-[0_2px_8px_rgba(23,23,23,0.05)] transition-colors hover:border-champagne hover:bg-ivory-high"
           >
             <RotateCcw className="size-3" aria-hidden="true" />
             <span>{retryLabel}</span>
@@ -49,7 +49,7 @@ export function WorkspaceNotice({
             type="button"
             onClick={onDismiss}
             aria-label="Dismiss notification"
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] opacity-75 transition-opacity hover:opacity-100"
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-full opacity-75 transition-opacity hover:bg-ivory/40 hover:opacity-100"
           >
             <X className="size-3.5" aria-hidden="true" />
           </button>

@@ -133,12 +133,17 @@ async function withTransientRetry<T>(
 export function createBriefReadyApi(client: ApiClient) {
   return {
     getHealth(signal?: AbortSignal): Promise<HealthResponse> {
-      return client.request<HealthResponse>('/health', {
-        method: 'GET',
-        includeAuth: false,
-        includeClaimToken: false,
-        signal,
-      })
+      return withTransientRetry(
+        () =>
+          client.request<HealthResponse>('/health', {
+            method: 'GET',
+            includeAuth: false,
+            includeClaimToken: false,
+            timeoutMs: 65_000,
+            signal,
+          }),
+        { maxRetries: 1, retryDelayMs: 2000, signal },
+      )
     },
 
     analyzeRequest(payload: ClientRequest, signal?: AbortSignal): Promise<AnalysisResponse> {

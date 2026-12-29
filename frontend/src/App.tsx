@@ -479,7 +479,8 @@ export function App() {
               onAnalyseSampleProject={handleAnalyseSampleProject}
             />
           ) : null}
-          {authError ? (
+          {authError &&
+          !(errorMessage && authError.trim() === errorMessage.trim()) ? (
             <WorkspaceNotice
               variant="error"
               message={authError}
@@ -492,7 +493,12 @@ export function App() {
               message={errorMessage}
               onRetry={retryAction?.onRetry}
               retryLabel={retryAction?.label}
-              onDismiss={dismissMessages}
+              onDismiss={() => {
+                if (authError && authError.trim() === errorMessage.trim()) {
+                  clearAuthError()
+                }
+                dismissMessages()
+              }}
             />
           ) : null}
           {infoMessage ? (
